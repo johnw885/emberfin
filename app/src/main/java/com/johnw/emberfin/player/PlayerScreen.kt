@@ -404,7 +404,7 @@ private val HANDLED_KEYS = setOf(
 /**
  * The video: a SurfaceView (needed for HDR/Dolby Vision) sized to the picture's aspect ratio, black
  * until the first frame is drawn. The frame-rate "Always" mode sets the window's preferred display
- * mode while the player is open.
+ * mode while the player is open. The screen stays on while the video plays (see [rememberKeepScreenOn]).
  */
 @Composable
 private fun VideoSurface(controller: PlaybackController, aspect: Float, firstFrame: Boolean) {
@@ -413,11 +413,15 @@ private fun VideoSurface(controller: PlaybackController, aspect: Float, firstFra
     LaunchedEffect(window, mode) { window?.setPreferredDisplayMode(mode) }
     // Leaving the player gives the display back to the system (the home screen's own mode).
     DisposableEffect(window) { onDispose { window?.setPreferredDisplayMode(0) } }
+    val keepScreenOn = rememberKeepScreenOn(controller.player)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         AndroidView(
             factory = { ctx ->
                 SurfaceView(ctx).also { view -> controller.attachSurface(view.holder) }
             },
+            // Holds off the system screensaver while the film plays (the view's window gets
+            // FLAG_KEEP_SCREEN_ON); dropped with the view when the player closes.
+            update = { view -> view.keepScreenOn = keepScreenOn },
             onRelease = { view -> controller.detachSurface(view.holder) },
             modifier = Modifier.aspectRatio(aspect.coerceIn(0.5f, 4f)),
         )
