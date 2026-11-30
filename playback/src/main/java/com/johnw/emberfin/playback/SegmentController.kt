@@ -62,9 +62,14 @@ class SegmentController(
 
     /**
      * Where the "More like this" panel opens over the credits when there's no next episode:
-     * the Outro segment's start. Without one the panel only appears when the file ends.
+     * the Outro segment's start, if [CreditsWindow] finds it plausible. Without one the panel only
+     * appears when the file ends.
      */
-    val creditsStartMs: Long? = if (hasNext) null else this.segments.lastOrNull { action(it) == SegmentAction.NEXT_UP }?.startMs
+    val creditsStartMs: Long? = if (hasNext) {
+        null
+    } else {
+        this.segments.lastOrNull { action(it) == SegmentAction.NEXT_UP && CreditsWindow.isPlausible(it.startMs, durationMs) }?.startMs
+    }
 
     /** Call on every position tick. Returns a command when playback must change. */
     fun update(positionMs: Long, userSeeking: Boolean = false): SegmentCommand? {

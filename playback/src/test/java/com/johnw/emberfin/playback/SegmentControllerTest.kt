@@ -198,6 +198,34 @@ class SegmentControllerTest {
         assertEquals(SegmentUi.Credits, c.ui)
     }
 
+    @Test fun `an implausibly early outro opens no credits panel`() {
+        val early = Segment(MediaSegmentType.OUTRO, 1_300_000, 1_400_000) // half way through
+        val c = controller(segments = listOf(intro, early), hasNext = false)
+        assertNull(c.creditsStartMs)
+        c.update(1_310_000)
+        assertEquals(SegmentUi.None, c.ui)
+    }
+
+    @Test fun `the last plausible outro wins over an early one`() {
+        val early = Segment(MediaSegmentType.OUTRO, 1_300_000, 1_400_000)
+        val c = controller(segments = listOf(early, outro), hasNext = false)
+        assertEquals(2_500_000L, c.creditsStartMs)
+    }
+
+    @Test fun `once dismissed the credits panel stays away until the end`() {
+        val c = controller(hasNext = false)
+        c.update(2_501_000)
+        assertTrue(c.onBack())
+        for (pos in 2_502_000L..2_599_000L step 1_000) {
+            c.update(pos)
+            assertEquals(SegmentUi.None, c.ui)
+        }
+        // Scrubbing forward inside the credits doesn't bring it back either.
+        c.update(2_550_000, userSeeking = true)
+        c.update(2_580_000)
+        assertEquals(SegmentUi.None, c.ui)
+    }
+
     @Test fun `no credits panel when an episode comes next or there is no outro`() {
         assertNull(controller(hasNext = true).creditsStartMs)
         assertNull(controller(segments = listOf(intro), hasNext = false).creditsStartMs)

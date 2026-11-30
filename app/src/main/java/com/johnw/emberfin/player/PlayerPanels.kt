@@ -135,20 +135,39 @@ private fun Badge(text: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** [PostPlayView]'s focus index for the "Watch credits" button (the cards are 0…n-1). */
+const val WATCH_CREDITS = -1
+
+/** Over the credits the film keeps playing in this corner box (see `VideoSurface`). */
+const val CREDITS_VIDEO_FRACTION = 0.42f
+val CreditsVideoTop = 32.dp
+val CreditsVideoEnd = 56.dp
+
 /**
- * Post-play "More like this". Over the credits it sits at the bottom with the credits still
- * playing (Back hides it); after the end it fills the screen. OK opens the focused title's page.
+ * Post-play "More like this". Over the credits the film shrinks into the top-right corner and
+ * keeps playing, with the title, a "Watch credits" button (or Back) to return to it full screen,
+ * and the row below. After the end it fills the screen. OK on a card opens that title's page.
  */
 @Composable
 fun BoxScope.PostPlayView(post: PostPlay, focus: Int) {
     val listState = rememberLazyListState()
     LaunchedEffect(focus) { listState.animateScrollToItem((focus - 1).coerceAtLeast(0)) }
+    if (!post.ended) {
+        Column(Modifier.align(Alignment.TopStart).padding(start = 56.dp, top = 56.dp).width(380.dp)) {
+            Text("Credits", color = EmberfinColors.Muted, fontSize = 16.sp)
+            Text(post.title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(20.dp))
+            PromptButton("Watch credits", focus == WATCH_CREDITS)
+            Spacer(Modifier.height(12.dp))
+            Text("Back to keep watching", color = EmberfinColors.Muted, fontSize = 14.sp)
+        }
+    }
     Column(
         Modifier
             .align(Alignment.BottomStart)
             .fillMaxWidth()
-            .then(if (post.ended) Modifier.fillMaxSize().background(Color(0xFF0E0F11)) else Modifier.background(PanelScrim))
-            .padding(top = if (post.ended) 0.dp else 80.dp, bottom = 32.dp),
+            .then(if (post.ended) Modifier.fillMaxSize().background(Color(0xFF0E0F11)) else Modifier)
+            .padding(bottom = if (post.ended) 32.dp else 24.dp),
         verticalArrangement = if (post.ended) Arrangement.Center else Arrangement.Top,
     ) {
         if (post.ended) {
@@ -169,11 +188,10 @@ fun BoxScope.PostPlayView(post: PostPlay, focus: Int) {
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            if (post.ended) "OK to see details  ·  Back to browse" else "OK to see details  ·  Back to watch the credits",
-            color = EmberfinColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 56.dp),
-        )
+        if (post.ended) {
+            Spacer(Modifier.height(16.dp))
+            Text("OK to see details  ·  Back to browse", color = EmberfinColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 56.dp))
+        }
     }
 }
 

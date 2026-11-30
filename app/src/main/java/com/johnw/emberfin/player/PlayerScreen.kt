@@ -40,6 +40,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.media3.common.Player
 import android.view.SurfaceView
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.viewinterop.AndroidView
 import com.johnw.emberfin.playback.PlaybackController
@@ -162,7 +166,8 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         episodeFocus = list.indexOfFirst { it.current }.coerceAtLeast(0)
     }
     LaunchedEffect(episodes == null) { if (episodes != null) episodesRow = EpisodesRow.EPISODES }
-    LaunchedEffect(state.postPlay?.ended, state.postPlay == null) { postFocus = 0 }
+    // Over the credits "Watch credits" starts focused, so a stray OK goes back to the film.
+    LaunchedEffect(state.postPlay?.ended, state.postPlay == null) { postFocus = if (state.postPlay?.ended == false) WATCH_CREDITS else 0 }
     LaunchedEffect(state.stillWatching) { promptFocus = 0 }
     // A phone paused, seeked or changed a track: show where things are.
     LaunchedEffect(state.remotePing) {
@@ -237,10 +242,13 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
 
     /** Keys while "More like this" is up. */
     fun onPostPlayKey(code: Int, post: PostPlay) {
+        val onButton = postFocus == WATCH_CREDITS
         when (code) {
-            AndroidKey.KEYCODE_DPAD_LEFT -> postFocus = (postFocus - 1).coerceAtLeast(0)
-            AndroidKey.KEYCODE_DPAD_RIGHT -> postFocus = (postFocus + 1).coerceAtMost(post.items.lastIndex)
-            in OK_KEYS -> post.items.getOrNull(postFocus)?.let { onOpen(it.id) }
+            AndroidKey.KEYCODE_DPAD_UP -> if (!post.ended) postFocus = WATCH_CREDITS
+            AndroidKey.KEYCODE_DPAD_DOWN -> if (onButton) postFocus = 0
+            AndroidKey.KEYCODE_DPAD_LEFT -> if (!onButton) postFocus = (postFocus - 1).coerceAtLeast(0)
+            AndroidKey.KEYCODE_DPAD_RIGHT -> postFocus = if (onButton) 0 else (postFocus + 1).coerceAtMost(post.items.lastIndex)
+            in OK_KEYS -> if (onButton) vm.dismissSegment() else post.items.getOrNull(postFocus)?.let { onOpen(it.id) }
         }
     }
 
@@ -358,9 +366,9 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             .focusable()
             .onKeyEvent(::onKey),
     ) {
-        VideoSurface(vm.controller, aspect, firstFrame)
         val panel = episodes
         val post = state.postPlay
+        VideoSurface(vm.controller, aspect, firstFrame, mini = post != null && !post.ended)
         val prompt = state.stillWatching
         val overlayVisible = (overlay || !playing) && !state.loading && state.error == null && panel == null && post == null && prompt == null
         // Subtitles would draw through the panels, so they pause while one is up.
@@ -405,14 +413,28 @@ private val HANDLED_KEYS = setOf(
  * The video: a SurfaceView (needed for HDR/Dolby Vision) sized to the picture's aspect ratio, black
  * until the first frame is drawn. The frame-rate "Always" mode sets the window's preferred display
  * mode while the player is open. The screen stays on while the video plays (see [rememberKeepScreenOn]).
+ * [mini]: over the credits the film shrinks into the top-right corner and keeps playing.
  */
 @Composable
-private fun VideoSurface(controller: PlaybackController, aspect: Float, firstFrame: Boolean) {
+private fun VideoSurface(controller: PlaybackController, aspect: Float, firstFrame: Boolean, mini: Boolean) {
     val window = LocalActivity.current?.window
     val mode by controller.preferredDisplayMode.collectAsStateWithLifecycle()
     LaunchedEffect(window, mode) { window?.setPreferredDisplayMode(mode) }
     // Leaving the player gives the display back to the system (the home screen's own mode).
     DisposableEffect(window) { onDispose { window?.setPreferredDisplayMode(0) } }
+    val t by animateFloatAsState(if (mini) 1f else 0f, tween(450), label = "mini")
+    Box(
+        Modifier.fillMaxSize().padding(top = CreditsVideoTop * t, end = CreditsVideoEnd * t),
+        contentAlignment = BiasAlignment(horizontalBias = t, verticalBias = -t),
+    ) {
+        Box(Modifier.fillMaxSize(1f - (1f - CREDITS_VIDEO_FRACTION) * t), contentAlignment = Alignment.Center) {
+            VideoView(controller, aspect, firstFrame)
+        }
+    }
+}
+
+@Composable
+private fun VideoView(controller: PlaybackController, aspect: Float, firstFrame: Boolean) {
     val keepScreenOn = rememberKeepScreenOn(controller.player)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         AndroidView(
