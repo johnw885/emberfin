@@ -141,7 +141,9 @@ class LibraryTabViewModel(
 
     private fun reloadGrid() {
         pageJob?.cancel()
-        _state.update { it.copy(grid = it.grid.copy(items = emptyList(), total = 0)) }
+        // A page cancelled mid-load never clears its loading flag: clear it here, or loadMore()
+        // would skip forever and the grid stay empty (two refreshes in a row did that).
+        _state.update { it.copy(grid = it.grid.copy(items = emptyList(), total = 0, loading = false)) }
         loadMore()
     }
 

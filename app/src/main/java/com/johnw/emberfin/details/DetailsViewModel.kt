@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.johnw.emberfin.ui.ItemFormat
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.serializer.toUUID
@@ -30,6 +31,8 @@ data class DetailsState(
     val trailerId: String? = null,
     val inMyList: Boolean = false,
     val thumbs: Thumbs = Thumbs.None,
+    /** The title is watched (a series: every episode). */
+    val played: Boolean = false,
     /** What a collection or playlist holds. */
     val children: List<BaseItemDto> = emptyList(),
     val error: String? = null,
@@ -76,6 +79,7 @@ class DetailsViewModel(
                             title = title, seasons = seasons, seasonIndex = seasonIndex,
                             similar = similar.await(), trailerId = trailers.await()?.firstOrNull()?.id?.toString(),
                             inMyList = title.userData?.isFavorite == true, thumbs = Thumbs.of(title.userData), error = null,
+                            played = ItemFormat.played(title),
                             playTarget = target ?: it.playTarget,
                         )
                     }
@@ -129,6 +133,21 @@ class DetailsViewModel(
                 if (s.seasonIndex != index) s
                 else s.copy(episodes = eps, playTarget = if (pickTarget && s.playTarget == null) eps.firstOrNull() else s.playTarget)
             }
+        }
+    }
+
+    /**
+     * Marks the title watched or unwatched (a series: all its episodes, which the screen confirms
+     * first), then reloads so the episode checks, Play/Resume and Next Up follow.
+     */
+    fun setPlayed(played: Boolean) {
+        val title = _state.value.title ?: return
+        val before = _state.value.played
+        _state.update { it.copy(played = played) }
+        viewModelScope.launch {
+            runCatching { library.setPlayed(session, title.id, played) }
+                .onSuccess { load() }
+                .onFailure { if (it !is CancellationException) _state.update { s -> s.copy(played = before) } }
         }
     }
 

@@ -280,6 +280,16 @@ class LibraryRepository {
         r.content.isFavorite
     }
 
+    /**
+     * Marks an item watched or unwatched (`POST`/`DELETE /UserPlayedItems/{id}`). On a series or
+     * season the server applies it to every episode inside. Returns the server's new played flag.
+     */
+    suspend fun setPlayed(s: ActiveSession, itemId: UUID, played: Boolean): Boolean = io {
+        val r = if (played) s.api.userDataApi.markPlayedItem(itemId = itemId, userId = s.userId)
+        else s.api.userDataApi.markUnplayedItem(itemId = itemId, userId = s.userId)
+        r.content.played
+    }
+
     private suspend fun items(
         s: ActiveSession,
         kinds: List<BaseItemKind>,

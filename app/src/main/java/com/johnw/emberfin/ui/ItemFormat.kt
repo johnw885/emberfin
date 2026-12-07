@@ -36,7 +36,37 @@ object ItemFormat {
     fun progress(item: BaseItemDto): Float? =
         item.userData?.playedPercentage?.takeIf { it > 0.5 && it < 99.5 }?.let { (it / 100).toFloat() }
 
-    fun played(item: BaseItemDto): Boolean = item.userData?.played == true
+    /**
+     * Whether a tile gets the watched check. A movie or episode: the server's played flag. A
+     * series or season: everything in it watched, i.e. the played flag or no unwatched episodes
+     * left (and it holds some).
+     */
+    fun played(item: BaseItemDto): Boolean {
+        val data = item.userData ?: return false
+        if (data.played) return true
+        if (!isEpisodeContainer(item)) return false
+        val episodes = item.recursiveItemCount ?: item.childCount ?: 0
+        return data.unplayedItemCount == 0 && episodes > 0
+    }
+
+    /** Things that can be marked watched or unwatched by hand. */
+    fun canMarkPlayed(item: BaseItemDto): Boolean = item.type in Markable
+
+    /** Series and seasons: marking one marks every episode inside, so the app asks first. */
+    fun isEpisodeContainer(item: BaseItemDto): Boolean =
+        item.type == BaseItemKind.SERIES || item.type == BaseItemKind.SEASON
+
+    fun markPlayedLabel(played: Boolean): String = if (played) "Mark as unwatched" else "Mark as watched"
+
+    /** The confirmation for marking a whole series or season. */
+    fun markAllQuestion(item: BaseItemDto, played: Boolean): String {
+        val what = if (item.type == BaseItemKind.SEASON) {
+            listOfNotNull(item.seriesName, item.name).joinToString(" · ")
+        } else item.name.orEmpty()
+        return "Mark every episode of $what as ${if (played) "unwatched" else "watched"}?"
+    }
+
+    private val Markable = setOf(BaseItemKind.MOVIE, BaseItemKind.EPISODE, BaseItemKind.SERIES, BaseItemKind.SEASON, BaseItemKind.VIDEO)
 
     fun runtime(ticks: Long?): String? {
         val minutes = ((ticks ?: return null) / 600_000_000L).toInt()

@@ -103,12 +103,14 @@ fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseIt
                     LandscapeTile(
                         art = ItemFormat.landscape(vm.session.api, item), title = item.name.orEmpty(),
                         subtitle = item.premiereDate?.toLocalDate()?.toString(), progress = ItemFormat.progress(item),
+                        played = ItemFormat.played(item), onLongClick = com.johnw.emberfin.browse.itemMenuAction(item),
                         onClick = { onPlay(item) }, onFocus = { vm.lastFocused = i }, modifier = m,
                     )
                 } else {
                     PosterTile(
                         art = ItemFormat.poster(vm.session.api, item), title = ItemFormat.title(item),
                         progress = ItemFormat.progress(item), played = ItemFormat.played(item), showCaption = true,
+                        onLongClick = com.johnw.emberfin.browse.itemMenuAction(item),
                         onClick = { onOpen(item) }, onFocus = { vm.lastFocused = i }, modifier = m,
                     )
                 }

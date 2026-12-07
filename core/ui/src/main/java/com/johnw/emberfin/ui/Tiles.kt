@@ -23,6 +23,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -82,6 +87,7 @@ fun LandscapeTile(
     width: Dp = Dimens.LandscapeTile,
     subtitle: String? = null,
     progress: Float? = null,
+    played: Boolean = false,
     logo: Art? = null,
     showCaption: Boolean = true,
     onFocus: () -> Unit = {},
@@ -101,7 +107,8 @@ fun LandscapeTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (it.isFocused) onFocus() } },
+                .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (it.isFocused) onFocus() } }
+                .menuKey(onLongClick),
         ) {
             Box(Modifier.fillMaxSize()) {
                 RemoteImage(art, contentDescription = title, modifier = Modifier.fillMaxSize())
@@ -117,6 +124,7 @@ fun LandscapeTile(
                         modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).fillMaxWidth(0.55f).height(34.dp),
                     )
                 }
+                if (played) WatchedMark(Modifier.align(Alignment.TopEnd).padding(6.dp))
                 if (progress != null && progress > 0f) ProgressBar(progress, Modifier.align(Alignment.BottomStart))
             }
         }
@@ -145,12 +153,14 @@ fun PosterTile(
     played: Boolean = false,
     showCaption: Boolean = false,
     onFocus: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(Dimens.TileCorner)
     Column(modifier.width(width)) {
         Card(
             onClick = onClick,
+            onLongClick = onLongClick,
             shape = CardDefaults.shape(shape),
             scale = FocusStyle.scale(),
             border = FocusStyle.border(shape),
@@ -159,7 +169,8 @@ fun PosterTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (it.isFocused) onFocus() } },
+                .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (it.isFocused) onFocus() } }
+                .menuKey(onLongClick),
         ) {
             Box(Modifier.fillMaxSize()) {
                 RemoteImage(art, contentDescription = title, modifier = Modifier.fillMaxSize())
@@ -196,12 +207,14 @@ fun EpisodeTile(
     progress: Float? = null,
     played: Boolean = false,
     onFocus: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(Dimens.TileCorner)
     Column(modifier.width(width)) {
         Card(
             onClick = onClick,
+            onLongClick = onLongClick,
             shape = CardDefaults.shape(shape),
             scale = FocusStyle.scale(),
             border = FocusStyle.border(shape),
@@ -210,7 +223,8 @@ fun EpisodeTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (it.isFocused) onFocus() } },
+                .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (it.isFocused) onFocus() } }
+                .menuKey(onLongClick),
         ) {
             Box(Modifier.fillMaxSize()) {
                 RemoteImage(art, contentDescription = title, modifier = Modifier.fillMaxSize())
@@ -278,6 +292,13 @@ fun WatchedMark(modifier: Modifier = Modifier) {
     ) {
         androidx.tv.material3.Icon(EmberfinIcons.Check, contentDescription = "Watched", tint = Emberfin.colors.accent, modifier = Modifier.size(13.dp))
     }
+}
+
+/** The remote's Menu key on a focused tile does what a long press of OK does (the item's menu). */
+fun Modifier.menuKey(action: (() -> Unit)?): Modifier = if (action == null) this else onPreviewKeyEvent {
+    if (it.key != Key.Menu) return@onPreviewKeyEvent false
+    if (it.type == KeyEventType.KeyUp) action()
+    true
 }
 
 fun initials(name: String): String =

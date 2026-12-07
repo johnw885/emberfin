@@ -173,6 +173,7 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabAlpha.value }.onFocusChanged { contentFocused = it.hasFocus }) {
         CompositionLocalProvider(LocalAutoFocus provides { !navFocused }) {
+        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = actions.open, onChanged = { reload++ }) {
         holder.SaveableStateProvider(current.name) {
             when (current) {
                 Tab.Home -> {
@@ -195,6 +196,7 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
                     GridScreen(grid, onOpen = actions.open, onPlay = actions.play)
                 }
             }
+        }
         }
         }
         }

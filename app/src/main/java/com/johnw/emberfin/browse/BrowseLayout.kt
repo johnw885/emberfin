@@ -89,6 +89,8 @@ class BrowseFocus {
     // Plain fields on purpose: writing state on every focus move would recompose all rows.
     var rowKey: String? = null
     var itemId: String? = null
+    /** The tile's position in its row, so focus can land on its neighbour if the tile goes away. */
+    var itemIndex: Int = 0
 }
 
 /**
@@ -172,6 +174,16 @@ fun BrowseLayout(
     LaunchedEffect(billboard?.id) {
         if (billboard != null && !focus.inRows && hasHeroFocus) runCatching { playRequester.requestFocus() }
     }
+    // A refresh that removes the focused tile (marked watched, so it leaves "New in…" or Continue
+    // Watching) would drop focus to the nav: put it on the tile that took its place instead.
+    val rowsFocus = remember { RowsFocusWatch() }
+    LaunchedEffect(rows, gridRows) {
+        if (!focus.inRows || rowsFocus.focused || !rowsFocus.lostRecently()) return@LaunchedEffect
+        val rowIndex = rows.indexOfFirst { it.key == focus.rowKey }
+        if (rowIndex >= 0) listState.scrollToItem(rowIndex)
+        delay(48)
+        runCatching { restoreRequester.requestFocus(FocusDirection.Enter) }
+    }
     // Restore focus on (re)entry: the tile we left from, or the billboard.
     val autoFocus = LocalAutoFocus.current
     LaunchedEffect(billboard != null, rows.isNotEmpty()) {
@@ -212,6 +224,7 @@ fun BrowseLayout(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .onFocusChanged { rowsFocus.update(it.hasFocus) }
                         .focusProperties {
                             onExit = {
                                 if (requestedFocusDirection == FocusDirection.Up && billboard != null) {
@@ -231,12 +244,14 @@ fun BrowseLayout(
                                 row.key == focus.rowKey || (focus.rowKey == null && row == (rows.firstOrNull() ?: gridRows.firstOrNull()))
                             },
                             restoreItemId = focus.itemId,
+                            restoreIndex = focus.itemIndex,
                             onFocus = { item ->
                                 scope.pivotTo(listState, listIndex)
                                 heroState.focused = item
                                 focus.inRows = true
                                 focus.rowKey = row.key
                                 focus.itemId = item.id.toString()
+                                focus.itemIndex = row.items.indexOf(item).coerceAtLeast(0)
                                 if (gridIndex >= 0 && gridIndex >= gridRows.size - 3) onNearGridEnd()
                             },
                             onClick = actions.open,
@@ -254,6 +269,20 @@ fun BrowseLayout(
             }
         }
     }
+}
+
+/** Whether the rows hold focus, and when they last lost it. Plain fields: nothing recomposes on them. */
+private class RowsFocusWatch {
+    var focused = false
+        private set
+    private var lostAt = 0L
+
+    fun update(hasFocus: Boolean) {
+        if (focused && !hasFocus) lostAt = android.os.SystemClock.uptimeMillis()
+        focused = hasFocus
+    }
+
+    fun lostRecently(): Boolean = android.os.SystemClock.uptimeMillis() - lostAt < 1_500
 }
 
 @Stable
@@ -331,6 +360,7 @@ private fun ContentRow(
     entrance: Entrance?,
     restoreRequester: FocusRequester?,
     restoreItemId: String?,
+    restoreIndex: Int,
     onFocus: (BaseItemDto) -> Unit,
     onClick: (BaseItemDto) -> Unit,
 ) {
@@ -344,10 +374,14 @@ private fun ContentRow(
         val rowState = rememberLazyListState()
         val scope = rememberCoroutineScope()
         // The row holding the remembered tile scrolls it into view so focus can be restored.
-        LaunchedEffect(restoreRequester != null, restoreItemId, row.items) {
+        // The remembered tile, or (if it left the row) the one now in its place.
+        val restoreAt = remember(row.items, restoreItemId, restoreIndex) {
+            row.items.indexOfFirst { it.id.toString() == restoreItemId }.takeIf { it >= 0 }
+                ?: restoreIndex.coerceIn(0, (row.items.size - 1).coerceAtLeast(0))
+        }
+        LaunchedEffect(restoreRequester != null, restoreAt, row.items) {
             if (restoreRequester == null) return@LaunchedEffect
-            val i = row.items.indexOfFirst { it.id.toString() == restoreItemId }.takeIf { it >= 0 } ?: 0
-            rowState.scrollToItem(i)
+            rowState.scrollToItem(restoreAt)
         }
             LazyRow(
                 state = rowState,
@@ -356,8 +390,7 @@ private fun ContentRow(
                 horizontalArrangement = Arrangement.spacedBy(Dimens.TileGap),
             ) {
                 itemsIndexed(row.items, key = { _, it -> it.id.toString() }) { index, item ->
-                    val restore = restoreRequester != null &&
-                        (item.id.toString() == restoreItemId || (restoreItemId == null && item == row.items.first()))
+                    val restore = restoreRequester != null && index == restoreAt
                     val m = if (restore) Modifier.focusRequester(restoreRequester!!) else Modifier
                     when (row.style) {
                         RowStyle.Landscape -> LandscapeTile(
@@ -365,7 +398,9 @@ private fun ContentRow(
                             title = ItemFormat.title(item),
                             subtitle = ItemFormat.episodeLine(item) ?: ItemFormat.remaining(item),
                             progress = ItemFormat.progress(item),
+                            played = ItemFormat.played(item),
                             onClick = { onClick(item) },
+                            onLongClick = itemMenuAction(item),
                             onFocus = { scope.pivotTo(rowState, index); onFocus(item) },
                             modifier = m,
                         )
@@ -375,6 +410,7 @@ private fun ContentRow(
                             progress = ItemFormat.progress(item),
                             played = ItemFormat.played(item),
                             onClick = { onClick(item) },
+                            onLongClick = itemMenuAction(item),
                             onFocus = { scope.pivotTo(rowState, index); onFocus(item) },
                             modifier = m,
                         )

@@ -117,6 +117,8 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
         val scope = rememberCoroutineScope()
         // Sections snap to the top when focus enters them (see NoAutoScroll in BrowseLayout).
         fun Modifier.section(index: Int): Modifier = onFocusChanged { if (it.hasFocus) scope.pivotTo(listState, index) }
+        // Episodes, collection items and More Like This get the long-press menu too.
+        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = { com.johnw.emberfin.shell.openItem(nav, it) }, onChanged = vm::load) {
         CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 240.dp)) {
                 var index = 0
@@ -143,6 +145,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                     overview = ep.overview,
                                     progress = ItemFormat.progress(ep),
                                     played = ItemFormat.played(ep),
+                                    onLongClick = com.johnw.emberfin.browse.itemMenuAction(ep),
                                     onClick = { nav.play(ep.id.toString()) },
                                     modifier = m.track("ep:${ep.id}"),
                                 )
@@ -160,6 +163,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                 PosterTile(
                                     art = ItemFormat.poster(api, c), title = ItemFormat.title(c),
                                     progress = ItemFormat.progress(c), played = ItemFormat.played(c),
+                                    onLongClick = com.johnw.emberfin.browse.itemMenuAction(c),
                                     onClick = { com.johnw.emberfin.shell.openItem(nav, c) }, modifier = m.track("child:${c.id}"),
                                 )
                             }
@@ -174,6 +178,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                             PivotRow(state.similar, key = { it.id.toString() }) { _, s, m ->
                                 PosterTile(
                                     art = ItemFormat.poster(api, s), title = ItemFormat.title(s), played = ItemFormat.played(s),
+                                    onLongClick = com.johnw.emberfin.browse.itemMenuAction(s),
                                     onClick = { nav.details(s.id.toString()) }, modifier = m.track("sim:${s.id}"),
                                 )
                             }
@@ -202,6 +207,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
 
                 item(key = "about") { About(state.playTarget ?: title, title) }
             }
+        }
         }
     }
 }
@@ -283,7 +289,28 @@ private fun Header(
                 onClick = vm::toggleMyList, modifier = track("mylist"),
             )
             RateButton(state.thumbs, vm::setThumbs, track("rate"))
+            if (ItemFormat.canMarkPlayed(title)) WatchedButton(title, state.played, vm::setPlayed, track("watched"))
         }
+    }
+}
+
+/** Mark as watched / unwatched. A series asks first, since the server marks every episode. */
+@Composable
+private fun WatchedButton(title: BaseItemDto, played: Boolean, onSet: (Boolean) -> Unit, modifier: Modifier) {
+    var confirm by remember { mutableStateOf(false) }
+    ActionButton(
+        ItemFormat.markPlayedLabel(played), icon = if (played) EmberfinIcons.Restart else EmberfinIcons.Check,
+        onClick = { if (ItemFormat.isEpisodeContainer(title)) confirm = true else onSet(!played) },
+        modifier = modifier,
+    )
+    if (confirm) {
+        ChoiceDialog(
+            title = ItemFormat.markAllQuestion(title, played),
+            options = listOf(ItemFormat.markPlayedLabel(played), "Cancel"),
+            selected = -1,
+            onPick = { i -> confirm = false; if (i == 0) onSet(!played) },
+            onDismiss = { confirm = false },
+        )
     }
 }
 
