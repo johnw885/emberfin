@@ -76,6 +76,27 @@ class PlaybackNegotiatorTest {
         assertEquals("text/x-ssa", subs[1].mimeType)
     }
 
+    private val burnStreams = listOf(
+        Fixtures.video(),
+        Fixtures.audio(1, "ac3"),
+        sub(2, "PGSSUB", deliveryMethod = SubtitleDeliveryMethod.ENCODE),
+        sub(3, "subrip", deliveryMethod = SubtitleDeliveryMethod.EXTERNAL, deliveryUrl = "/Videos/x/Subtitles/3/0/Stream.subrip"),
+    )
+
+    @Test fun `a transcode with an ENCODE subtitle records the burn-in`() {
+        val src = source(streams = burnStreams, directPlay = false, transcodingUrl = "/master.m3u8")
+        val plan = PlaybackNegotiator.decide(response(src), request.copy(subtitleStreamIndex = 2), base, staticUrl)
+        assertEquals(2, plan.burnedSubtitleIndex)
+    }
+
+    @Test fun `side-loaded, off or direct-played subtitles are not burned`() {
+        val hls = source(streams = burnStreams, directPlay = false, transcodingUrl = "/master.m3u8")
+        assertNull(PlaybackNegotiator.decide(response(hls), request.copy(subtitleStreamIndex = 3), base, staticUrl).burnedSubtitleIndex)
+        assertNull(PlaybackNegotiator.decide(response(hls), request.copy(subtitleStreamIndex = -1), base, staticUrl).burnedSubtitleIndex)
+        val direct = source(streams = burnStreams)
+        assertNull(PlaybackNegotiator.decide(response(direct), request.copy(subtitleStreamIndex = 2), base, staticUrl).burnedSubtitleIndex)
+    }
+
     @Test fun `preferred language follows the server's default audio track`() {
         assertEquals("eng", PlaybackNegotiator.preferredLanguage(source(defaultAudio = 1)))
         assertNull(PlaybackNegotiator.preferredLanguage(source(defaultAudio = null)))

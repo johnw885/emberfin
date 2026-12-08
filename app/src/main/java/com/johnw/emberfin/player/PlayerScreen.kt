@@ -132,10 +132,12 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         }
     }
 
-    // Commit a scrub once the remote has been quiet for a moment.
+    // Commit a scrub once the remote has been quiet for a moment. The target is read after the
+    // wait: Back (cancel) or OK (already committed) clears it meanwhile, and then nothing seeks.
     LaunchedEffect(scrubTick) {
-        val target = scrubTarget ?: return@LaunchedEffect
+        if (scrubTarget == null) return@LaunchedEffect
         delay(SCRUB_COMMIT_MS)
+        val target = scrubTarget ?: return@LaunchedEffect
         vm.controller.seekTo(target)
         scrubTarget = null
         vm.userSeeking = false

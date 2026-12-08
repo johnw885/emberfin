@@ -31,11 +31,11 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.johnw.emberfin.data.SessionManager
+import com.johnw.emberfin.playback.ServerDataSource
 import com.johnw.emberfin.settings.SettingsStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,15 +63,13 @@ class PreviewPlayer(private val context: Context) {
     private val _videoSize = MutableStateFlow<VideoSize?>(null)
     val videoSize: StateFlow<VideoSize?> = _videoSize.asStateFlow()
 
-    fun play(url: String, authorization: String, onFinished: () -> Unit) {
+    /** Plays [url]; [authorization] is sent only to requests for [serverUrl]'s origin. */
+    fun play(url: String, serverUrl: String?, authorization: String, onFinished: () -> Unit) {
         release()
         Log.i(TAG, "start")
         val p = ExoPlayer.Builder(context)
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(
-                    DefaultHttpDataSource.Factory().setUserAgent("Emberfin")
-                        .setDefaultRequestProperties(mapOf("Authorization" to authorization)),
-                ),
+                DefaultMediaSourceFactory(ServerDataSource.factory(serverUrl, authorization)),
             )
             // Start fast; a preview doesn't need a big buffer.
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(4_000, 15_000, 1_000, 2_000).build())
@@ -177,7 +175,7 @@ fun BillboardTrailer(
 
     val playUrl = url ?: return
     DisposableEffect(playUrl) {
-        preview.play(playUrl, sessions.authorizationHeader()) { url = null }
+        preview.play(playUrl, sessions.current.value?.api?.baseUrl, sessions.authorizationHeader()) { url = null }
         onDispose { preview.release() }
     }
     val size by preview.videoSize.collectAsStateWithLifecycle()

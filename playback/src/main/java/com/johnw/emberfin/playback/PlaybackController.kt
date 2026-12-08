@@ -22,7 +22,6 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
@@ -66,10 +65,8 @@ class PlaybackController(
     }
 
     private val main = CoroutineScope(Dispatchers.Main)
-    private val dataSourceFactory = DefaultHttpDataSource.Factory()
-        .setUserAgent("Emberfin")
-        .setAllowCrossProtocolRedirects(true)
-        .setDefaultRequestProperties(mapOf("Authorization" to authorizationHeader))
+    /** The token goes to the server only, not to external subtitle hosts or redirects. */
+    private val dataSourceFactory = ServerDataSource.factory(api.baseUrl, authorizationHeader)
 
     /** True while the current stream is Dolby Vision profile 7: decode its HDR10 base layer only. */
     @Volatile private var dvBaseLayerOnly = false
@@ -317,7 +314,7 @@ class PlaybackController(
         val current = plan ?: return false
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
         val group = when (val target = TrackMapper.subtitle(current, index)) {
-            TrackTarget.Off -> null
+            TrackTarget.Off, TrackTarget.BurnedIn -> null
             is TrackTarget.SideLoaded -> groups.firstOrNull { g -> g.getTrackFormat(0).id?.endsWith(target.id) == true }
             is TrackTarget.Embedded -> groups.filterNot { g -> g.getTrackFormat(0).id?.contains("jf-sub-") == true }.getOrNull(target.ordinal)
             TrackTarget.Renegotiate -> return false
@@ -331,7 +328,7 @@ class PlaybackController(
         }
         player.trackSelectionParameters = params.build()
         if (group == null) _cues.value = emptyList()
-        return index == null || group != null
+        return index == null || group != null || current.burnedSubtitleIndex == index
     }
 
     fun togglePlayPause() {

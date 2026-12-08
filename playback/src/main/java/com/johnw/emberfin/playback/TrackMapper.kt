@@ -12,6 +12,8 @@ sealed interface TrackTarget {
     /** Not in the current stream: ask the server again (new audio for a transcode, or a burn-in). */
     data object Renegotiate : TrackTarget
     data object Off : TrackTarget
+    /** Already burned into the picture by the server: ExoPlayer's text track stays off. */
+    data object BurnedIn : TrackTarget
 }
 
 /** Maps Jellyfin stream indexes to ExoPlayer tracks for a [StreamPlan]. */
@@ -24,6 +26,8 @@ object TrackMapper {
     }
 
     fun subtitle(plan: StreamPlan, index: Int?): TrackTarget {
+        // A burned-in subtitle is part of the picture: any other choice, Off included, needs a new stream.
+        plan.burnedSubtitleIndex?.let { burned -> return if (index == burned) TrackTarget.BurnedIn else TrackTarget.Renegotiate }
         if (index == null || index < 0) return TrackTarget.Off
         if (plan.externalSubtitles.any { it.index == index }) return TrackTarget.SideLoaded(sideLoadedId(index))
         val stream = plan.streams.firstOrNull { it.index == index } ?: return TrackTarget.Renegotiate

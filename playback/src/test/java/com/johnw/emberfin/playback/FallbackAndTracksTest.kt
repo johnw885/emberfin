@@ -82,6 +82,31 @@ class FallbackAndTracksTest {
         assertEquals(TrackTarget.Renegotiate, TrackMapper.subtitle(plan(transcoding = true), 5))
     }
 
+    @Test fun `leaving a burned-in subtitle needs a new stream, Off included`() {
+        val streams = listOf(
+            Fixtures.video(),
+            Fixtures.audio(1, "ac3"),
+            sub(2, "PGSSUB", deliveryMethod = SubtitleDeliveryMethod.ENCODE),
+            sub(3, "subrip", isExternal = true, deliveryMethod = SubtitleDeliveryMethod.EXTERNAL, deliveryUrl = "/s/3.srt"),
+        )
+        val src = source(streams = streams, directPlay = false, transcodingUrl = "/master.m3u8")
+        val p = PlaybackNegotiator.decide(
+            PlaybackInfoResponse(listOf(src), "ps", null),
+            PlaybackRequest(UUID(0, 1), UUID(0, 2), 1, audioStreamIndex = 1, subtitleStreamIndex = 2),
+            "http://s.test",
+        ) { _, _ -> "http://s.test/static" }
+        assertEquals(2, p.burnedSubtitleIndex)
+        assertEquals(TrackTarget.BurnedIn, TrackMapper.subtitle(p, 2))
+        assertEquals(TrackTarget.Renegotiate, TrackMapper.subtitle(p, null))
+        assertEquals(TrackTarget.Renegotiate, TrackMapper.subtitle(p, -1))
+        // Side-loaded would show on top of the burned one.
+        assertEquals(TrackTarget.Renegotiate, TrackMapper.subtitle(p, 3))
+    }
+
+    @Test fun `without a burn-in, off in a transcode stays local`() {
+        assertEquals(TrackTarget.Off, TrackMapper.subtitle(plan(transcoding = true), null))
+    }
+
     @Test fun `ordinal ignores other track types`() {
         assertEquals(2, TrackMapper.embeddedOrdinal(dvMovieStreams, MediaStreamType.AUDIO, 3))
         assertNull(TrackMapper.embeddedOrdinal(dvMovieStreams, MediaStreamType.AUDIO, 4))

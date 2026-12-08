@@ -153,9 +153,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private var loadJob: Job? = null
     private var fallbackInProgress = false
 
-    /** What plays, in order; [queueIndex] is the current one. Next episodes are added as they play, so Previous works. */
-    private val queue: MutableList<UUID> = args.queue.ifEmpty { listOf(args.itemId) }.map { it.toUUID() }.toMutableList()
-    private var queueIndex = queue.indexOf(args.itemId.toUUID()).coerceAtLeast(0)
+    /** What plays, in order. Next episodes are added as they play, so Previous works. */
+    private val queue = PlayQueue(args.queue.map { it.toUUID() }, args.itemId.toUUID(), args.startPositionMs)
 
     private val stillWatching = StillWatchingPolicy(
         enabled = appSettings.stillWatching,
@@ -171,7 +170,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     @Volatile var userSeeking = false
 
     init {
-        play(queue[queueIndex], args.startPositionMs, args.audioIndex, args.subtitleIndex)
+        play(queue.current, queue.startMs, args.audioIndex, args.subtitleIndex)
         viewModelScope.launch {
             while (isActive) {
                 delay(TICK_MS)
@@ -247,7 +246,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     /** The next thing to play: the queue's next item, else (for an episode) the series' next episode. */
     private suspend fun findNext(item: BaseItemDto): BaseItemDto? {
-        queue.getOrNull(queueIndex + 1)?.let { id -> return runCatching { app.library.item(api, userId, id) }.getOrNull() }
+        queue.peekNext?.let { id -> return runCatching { app.library.item(api, userId, id) }.getOrNull() }
         return runCatching { app.library.nextEpisode(api, userId, item) }.getOrNull()
     }
 
@@ -315,16 +314,13 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     /** Plays [next], keeping the queue in order (so Previous goes back). */
     private fun advance() {
         val upcoming = next ?: return
-        if (queue.getOrNull(queueIndex + 1) != upcoming.id) queue.add(queueIndex + 1, upcoming.id)
-        queueIndex++
-        play(upcoming.id, PlayerArgs.RESUME)
+        play(queue.advanceTo(upcoming.id), queue.startMs)
     }
 
     /** Previous: the queue's previous item near the start, otherwise back to the start of this one. */
     private fun previous() {
-        if (queueIndex > 0 && controller.player.currentPosition < PREVIOUS_WINDOW_MS) {
-            queueIndex--
-            play(queue[queueIndex], 0)
+        if (queue.hasPrevious && controller.player.currentPosition < PREVIOUS_WINDOW_MS) {
+            queue.previous()?.let { play(it, queue.startMs) }
         } else {
             controller.seekTo(0)
         }
@@ -463,10 +459,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         val target = id.toUUID()
         if (target == item?.id) return
         seasonEpisodes.clear() // Watched state changes as episodes play.
-        queue.clear()
-        queue.add(target)
-        queueIndex = 0
-        play(target, PlayerArgs.RESUME)
+        play(queue.replaceWith(target), queue.startMs)
     }
 
     // --- Remote control: another Jellyfin client (a phone) driving this player ---
@@ -506,9 +499,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     /** "Play next" / "Play last" from another client while something plays. */
     private fun onRemoteEnqueue(request: PlayRequest) {
-        val ids = request.itemIds.orEmpty().filterNot { it in queue }
-        if (ids.isEmpty()) return
-        if (request.playCommand == PlayCommand.PLAY_NEXT) queue.addAll(queueIndex + 1, ids) else queue.addAll(ids)
+        if (!queue.enqueue(request.itemIds.orEmpty(), next = request.playCommand == PlayCommand.PLAY_NEXT)) return
         val item = item ?: return
         viewModelScope.launch {
             next = findNext(item)
@@ -519,13 +510,19 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     fun clearNotice() = _state.update { it.copy(notice = null) }
 
-    /** OK on the error panel: try the same item again from where it stopped. */
+    /**
+     * OK on the error panel: try the current item again, from where it stopped if it got as far
+     * as the player (an item that failed to load still has the previous item's stream there).
+     */
     fun retry() {
-        val itemId = controller.plan?.itemId ?: item?.id ?: queue[queueIndex]
-        val position = if (controller.plan != null) controller.player.currentPosition else args.startPositionMs
+        val (itemId, position) = queue.retryTarget(controller.plan?.itemId, controller.player.currentPosition)
         fallbackInProgress = false
         play(itemId, position)
     }
+
+    /** False while a new item loads, or after it failed to: the loaded stream is someone else's then. */
+    private fun streamIsCurrent(plan: StreamPlan?): Boolean =
+        !_state.value.loading && plan != null && plan.itemId == queue.current && plan.itemId == controller.plan?.itemId
 
     private fun errorMessage(e: Exception): String = when {
         e.isUnreachable() -> "Can't reach the server. Check that it's running, then try again."
@@ -542,7 +539,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         notice: String? = null,
     ) {
         val current = controller.plan ?: return
-        val item = item ?: return
+        // A late track change or error for the previous item must not cancel the next one's load.
+        if (!streamIsCurrent(current)) return
+        val item = item?.takeIf { it.id == current.itemId } ?: return
         val position = controller.player.currentPosition
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
@@ -575,6 +574,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     override fun onFatalError(error: Media3Error, plan: StreamPlan, positionMs: Long) {
         Log.w(TAG, "Player error ${error.errorCodeName} at ${plan.tier}", error)
+        if (!streamIsCurrent(plan)) return
         val next = FallbackPolicy.onError(error.errorCode, plan.tier)
         if (next == null || fallbackInProgress) {
             val status = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode

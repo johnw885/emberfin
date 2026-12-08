@@ -45,8 +45,10 @@ class TrickplaySheets {
 fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, authorizationHeader: String, sheets: TrickplaySheets, width: Dp = 320.dp) {
     val context = LocalContext.current
     val frame = trickplay.frameAt(positionMs)
-    val sheet by produceState(sheets.cache.get(frame.sheetIndex), frame.sheetIndex) {
-        sheets.cache.get(frame.sheetIndex)?.let { value = it; return@produceState }
+    // The sheet is kept with its index: while the next sheet loads, the old one must not be drawn
+    // at the new frame's offsets (that shows a frame from somewhere else in the film).
+    val loaded by produceState(sheets.cache.get(frame.sheetIndex)?.let { frame.sheetIndex to it }, frame.sheetIndex) {
+        sheets.cache.get(frame.sheetIndex)?.let { value = frame.sheetIndex to it; return@produceState }
         val request = ImageRequest.Builder(context)
             .data(trickplay.sheetUrl(api, frame.sheetIndex))
             .httpHeaders(NetworkHeaders.Builder().set("Authorization", authorizationHeader).build())
@@ -57,9 +59,10 @@ fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, autho
         val bitmap = SingletonImageLoader.get(context).execute(request).image?.toBitmap()
         if (bitmap != null) {
             sheets.cache.put(frame.sheetIndex, bitmap)
-            value = bitmap
+            value = frame.sheetIndex to bitmap
         }
     }
+    val sheet = loaded?.takeIf { it.first == frame.sheetIndex }?.second
     val image = remember(sheet) { sheet?.asImageBitmap() }
     val height = width * frame.height / frame.width
     Canvas(

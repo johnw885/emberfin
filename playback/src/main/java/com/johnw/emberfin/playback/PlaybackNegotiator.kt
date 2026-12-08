@@ -39,6 +39,11 @@ data class StreamPlan(
     val subtitleStreamIndex: Int?,
     val externalSubtitles: List<ExternalSubtitle>,
     val runTimeTicks: Long?,
+    /**
+     * The subtitle the server burns into this transcode's picture, or null. Turning it off or
+     * switching away from it needs a new stream: ExoPlayer can't hide pixels.
+     */
+    val burnedSubtitleIndex: Int? = null,
 ) {
     val isTranscoding: Boolean get() = playMethod == PlayMethod.TRANSCODE
 }
@@ -145,6 +150,7 @@ class PlaybackNegotiator(
                     Triple(base + source.transcodingUrl, PlayMethod.TRANSCODE, maxOf(request.tier, PlaybackTier.DIRECT_STREAM))
                 else -> throw PlaybackException("The server can't stream this item to this device")
             }
+            val externals = externalSubtitles(streams, base)
             return StreamPlan(
                 itemId = request.itemId,
                 url = url,
@@ -155,9 +161,18 @@ class PlaybackNegotiator(
                 streams = streams,
                 audioStreamIndex = request.audioStreamIndex,
                 subtitleStreamIndex = request.subtitleStreamIndex,
-                externalSubtitles = externalSubtitles(streams, base),
+                externalSubtitles = externals,
                 runTimeTicks = source.runTimeTicks,
+                burnedSubtitleIndex = burnedSubtitle(method, request.subtitleStreamIndex, streams, externals),
             )
+        }
+
+        /** The chosen subtitle when a transcode burns it into the picture (delivery ENCODE, not side-loaded). */
+        fun burnedSubtitle(method: PlayMethod, subtitleIndex: Int?, streams: List<MediaStream>, externals: List<ExternalSubtitle>): Int? {
+            if (method != PlayMethod.TRANSCODE || subtitleIndex == null || subtitleIndex < 0) return null
+            if (externals.any { it.index == subtitleIndex }) return null
+            val stream = streams.firstOrNull { it.type == MediaStreamType.SUBTITLE && it.index == subtitleIndex } ?: return null
+            return subtitleIndex.takeIf { stream.deliveryMethod == SubtitleDeliveryMethod.ENCODE }
         }
 
         fun externalSubtitles(streams: List<MediaStream>, baseUrl: String): List<ExternalSubtitle> =

@@ -133,6 +133,20 @@ class SegmentControllerTest {
         assertTrue(c.ui is SegmentUi.NextUp)
     }
 
+    @Test fun `an implausibly early episode outro falls back to the end countdown`() {
+        // A misdetected "outro" 20 minutes into a 43-minute episode.
+        val early = Segment(MediaSegmentType.OUTRO, 1_200_000, 1_260_000)
+        val c = controller(listOf(intro, early))
+        assertEquals(duration - 30_000, c.nextUpStartMs)
+        assertNull(c.update(1_210_000))
+        assertEquals(SegmentUi.None, c.ui)
+    }
+
+    @Test fun `a plausible outro still wins over an early one for the countdown`() {
+        val early = Segment(MediaSegmentType.OUTRO, 1_200_000, 1_260_000)
+        assertEquals(outro.startMs, controller(listOf(early, outro)).nextUpStartMs)
+    }
+
     @Test fun `no next episode means no countdown and no autoplay`() {
         val c = controller(hasNext = false)
         assertNull(c.nextUpStartMs)

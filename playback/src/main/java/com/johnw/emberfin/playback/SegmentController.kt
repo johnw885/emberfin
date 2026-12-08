@@ -56,7 +56,8 @@ class SegmentController(
     /** Where the next-episode countdown starts, or null when there's no next episode. */
     val nextUpStartMs: Long? = run {
         if (!hasNext) return@run null
-        val outro = this.segments.lastOrNull { action(it) == SegmentAction.NEXT_UP }
+        // An Outro that starts implausibly early (a misdetected segment) would cut the episode short.
+        val outro = this.segments.lastOrNull { action(it) == SegmentAction.NEXT_UP && CreditsWindow.isPlausible(it.startMs, durationMs) }
         outro?.startMs ?: (durationMs - settings.nextUpBeforeEndMs).takeIf { durationMs > 2 * settings.nextUpBeforeEndMs }
     }
 
