@@ -238,7 +238,7 @@ fun BrowseLayout(
                 ) {
                     val rowItem: @Composable (RowUi, Int, Int) -> Unit = { row, gridIndex, listIndex ->
                         ContentRow(
-                            api, row,
+                            api, row, inMyList,
                             entrance = if (gridIndex >= 0) null else Entrance(entered, listIndex),
                             restoreRequester = restoreRequester.takeIf {
                                 row.key == focus.rowKey || (focus.rowKey == null && row == (rows.firstOrNull() ?: gridRows.firstOrNull()))
@@ -357,6 +357,7 @@ private fun HeroArea(
 private fun ContentRow(
     api: ApiClient,
     row: RowUi,
+    inMyList: (BaseItemDto) -> Boolean,
     entrance: Entrance?,
     restoreRequester: FocusRequester?,
     restoreItemId: String?,
@@ -400,7 +401,7 @@ private fun ContentRow(
                             progress = ItemFormat.progress(item),
                             played = ItemFormat.played(item),
                             onClick = { onClick(item) },
-                            onLongClick = itemMenuAction(item),
+                            onLongClick = itemMenuAction(item, inMyList),
                             onFocus = { scope.pivotTo(rowState, index); onFocus(item) },
                             modifier = m,
                         )
@@ -410,7 +411,7 @@ private fun ContentRow(
                             progress = ItemFormat.progress(item),
                             played = ItemFormat.played(item),
                             onClick = { onClick(item) },
-                            onLongClick = itemMenuAction(item),
+                            onLongClick = itemMenuAction(item, inMyList),
                             onFocus = { scope.pivotTo(rowState, index); onFocus(item) },
                             modifier = m,
                         )

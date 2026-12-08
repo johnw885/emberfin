@@ -28,6 +28,7 @@ class EmberfinApp : Application(), SingletonImageLoader.Factory {
     val settings: SettingsStore by inject()
     val seriesTracks: com.johnw.emberfin.player.SeriesTracks by inject()
     val remote: com.johnw.emberfin.remote.RemoteControl by inject()
+    val userData: com.johnw.emberfin.data.UserDataVersion by inject()
 
     override fun onCreate() {
         super.onCreate()

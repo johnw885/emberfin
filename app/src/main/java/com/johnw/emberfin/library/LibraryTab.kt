@@ -30,6 +30,7 @@ import com.johnw.emberfin.data.LibraryQuery
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.LibrarySort
 import com.johnw.emberfin.data.RowCache
+import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.shell.Tab
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
@@ -50,13 +51,26 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 
 data class Genre(val id: UUID, val name: String)
 
+data class Library(val id: UUID, val name: String)
+
 data class GridState(
     val query: LibraryQuery? = null,
     val items: List<BaseItemDto> = emptyList(),
     val total: Int = 0,
     val loading: Boolean = false,
     val genres: List<Genre> = emptyList(),
+    /** Libraries of this kind; the header offers a choice when there are two or more. */
+    val libraries: List<Library> = emptyList(),
 )
+
+/** The "All" grid's paging flags. Pure, so it's unit-tested. */
+object GridPaging {
+    /** Whether a next page should be asked for now. */
+    fun shouldLoad(g: GridState): Boolean = g.query != null && !g.loading && !(g.total > 0 && g.items.size >= g.total)
+
+    /** After a page failed: not loading any more, so the next near-end tries again. */
+    fun failed(g: GridState): GridState = g.copy(loading = false)
+}
 
 data class LibraryTabState(
     val title: String = "",
@@ -68,15 +82,17 @@ data class LibraryTabState(
 )
 
 /**
- * Shows or Movies: a billboard from that library, "New" and genre rows, then an "All" grid with
- * sort and filters that pages in as focus nears its end.
+ * Shows or Movies, across every library of that kind: a billboard, a "New in" row per library
+ * and genre rows, then an "All" grid with sort and filters (and a library choice when there are
+ * several) that pages in as focus nears its end.
  */
 class LibraryTabViewModel(
     library: LibraryRepository,
     session: ActiveSession,
     private val cache: RowCache,
+    versions: UserDataVersion,
     val tab: Tab,
-) : BrowseViewModel(library, session) {
+) : BrowseViewModel(library, session, versions) {
     private val _state = MutableStateFlow(LibraryTabState(title = tab.label))
     val state: StateFlow<LibraryTabState> = _state.asStateFlow()
     private val kinds = if (tab == Tab.Shows) LibraryRepository.ShowKinds else LibraryRepository.MovieKinds
@@ -95,13 +111,21 @@ class LibraryTabViewModel(
         }
     }
 
-    fun refresh() = launchSafely {
-        val view = library.views(session).firstOrNull { if (tab == Tab.Shows) LibraryRepository.isShows(it) else LibraryRepository.isMovies(it) }
-        val parent = view?.id
+    fun refresh() = launchRefresh {
+        // Every library of this kind: one "New in" row
+        // each; the billboard, genres and the "All" grid span them all.
+        val views = library.views(session).filter { if (tab == Tab.Shows) LibraryRepository.isShows(it) else LibraryRepository.isMovies(it) }
+        val libraries = views.map { Library(it.id, it.name.orEmpty()) }
+        val parent = views.singleOrNull()?.id
         coroutineScope {
             val featured = async { optional(emptyList()) { library.featured(session, kinds, parent) } }
             val sets = async { optional(emptyMap()) { library.collectionMembership(session) } }
-            val latest = async { parent?.let { p -> optional(null) { library.latest(session, p) } }.orEmpty() }
+            val latest = views.map { v ->
+                async {
+                    optional(null) { library.latest(session, v.id) }?.takeIf { it.isNotEmpty() }
+                        ?.let { RowUi("latest/${v.id}", "New in ${v.name ?: tab.label}", RowStyle.Poster, it) }
+                }
+            }
             val genres = optional(emptyList()) { library.genres(session, kinds, parent) }
             val genreList = genres.mapNotNull { g -> g.name?.let { Genre(g.id, it) } }
             val top = genres.sortedByDescending { (it.movieCount ?: 0) + (it.seriesCount ?: 0) + (it.childCount ?: 0) }.take(6)
@@ -113,12 +137,18 @@ class LibraryTabViewModel(
             }
             // A collection shows as one tile (the "All" grid asks the server to do the same).
             val membership = sets.await()
-            val rows = (listOfNotNull(latest.await().takeIf { it.isNotEmpty() }?.let { RowUi("latest", "New in ${view?.name ?: tab.label}", RowStyle.Poster, it) }) +
-                genreRows.awaitAll().filterNotNull()).map { it.copy(items = CollectionGrouping.collapse(it.items, membership)) }
+            val rows = (latest.awaitAll().filterNotNull() + genreRows.awaitAll().filterNotNull())
+                .map { it.copy(items = CollectionGrouping.collapse(it.items, membership)) }
             val pick = Billboard.pick(_state.value.billboard, featured.await())
             _state.update {
-                val q = it.grid.query ?: LibraryQuery(parentId = parent, kinds = kinds)
-                it.copy(billboard = pick.show, rows = rows, loading = false, error = null, grid = it.grid.copy(query = q, genres = genreList))
+                val old = it.grid.query
+                // Keep the viewer's sort and filters; a library choice that no longer exists falls back to all.
+                val q = old?.copy(parentId = old.parentId.takeIf { id -> id != null && libraries.size > 1 && libraries.any { l -> l.id == id } } ?: parent)
+                    ?: LibraryQuery(parentId = parent, kinds = kinds)
+                it.copy(
+                    billboard = pick.show, rows = rows, loading = false, error = null,
+                    grid = it.grid.copy(query = q, genres = genreList, libraries = libraries),
+                )
             }
             cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
         }
@@ -126,12 +156,21 @@ class LibraryTabViewModel(
     }
 
     override fun onError(e: Exception) {
-        _state.update { it.copy(loading = false, error = if (it.rows.isEmpty()) com.johnw.emberfin.home.loadError(tab.label, e) else null) }
+        // A failed page clears the grid's loading flag too, or loadMore() would skip forever;
+        // the next time focus nears the end it tries again.
+        _state.update {
+            it.copy(
+                loading = false, error = if (it.rows.isEmpty()) com.johnw.emberfin.home.loadError(tab.label, e) else null,
+                grid = GridPaging.failed(it.grid),
+            )
+        }
     }
 
     fun setSort(sort: LibrarySort) = updateQuery { it.copy(sort = sort) }
     fun setUnwatched(on: Boolean) = updateQuery { it.copy(unwatchedOnly = on) }
     fun setGenre(genre: Genre?) = updateQuery { it.copy(genreId = genre?.id) }
+    /** Null = every library of this kind. */
+    fun setLibrary(library: Library?) = updateQuery { it.copy(parentId = library?.id) }
 
     private fun updateQuery(change: (LibraryQuery) -> LibraryQuery) {
         val q = _state.value.grid.query ?: return
@@ -150,8 +189,8 @@ class LibraryTabViewModel(
     /** Next page of the "All" grid (no-op while one is loading or when everything is in). */
     fun loadMore() {
         val g = _state.value.grid
+        if (!GridPaging.shouldLoad(g)) return
         val q = g.query ?: return
-        if (g.loading || (g.total > 0 && g.items.size >= g.total)) return
         _state.update { it.copy(grid = it.grid.copy(loading = true)) }
         pageJob = launchSafely {
             val page = library.page(session, q, start = g.items.size, limit = PAGE)
@@ -208,6 +247,11 @@ private fun GridHeader(vm: LibraryTabViewModel, state: LibraryTabState) {
         ActionButton(if (q.unwatchedOnly) "Unwatched" else "All titles", onClick = { vm.setUnwatched(!q.unwatchedOnly) })
         val genreName = state.grid.genres.firstOrNull { it.id == q.genreId }?.name ?: "All genres"
         ActionButton(genreName, onClick = { dialog = "genre" })
+        val libraries = state.grid.libraries
+        if (libraries.size >= 2) {
+            val libraryName = libraries.firstOrNull { it.id == q.parentId }?.name ?: "All"
+            ActionButton("Library: $libraryName", onClick = { dialog = "library" })
+        }
     }
     when (dialog) {
         "sort" -> ChoiceDialog(
@@ -224,6 +268,16 @@ private fun GridHeader(vm: LibraryTabViewModel, state: LibraryTabState) {
                 options = listOf("All genres") + genres.map { it.name },
                 selected = genres.indexOfFirst { it.id == q.genreId } + 1,
                 onPick = { vm.setGenre(if (it == 0) null else genres[it - 1]); dialog = null },
+                onDismiss = { dialog = null },
+            )
+        }
+        "library" -> {
+            val libraries = state.grid.libraries
+            ChoiceDialog(
+                title = "Library",
+                options = listOf("All") + libraries.map { it.name },
+                selected = libraries.indexOfFirst { it.id == q.parentId } + 1,
+                onPick = { vm.setLibrary(if (it == 0) null else libraries[it - 1]); dialog = null },
                 onDismiss = { dialog = null },
             )
         }

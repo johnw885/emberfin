@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryRepository
+import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.data.isUnreachable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -12,11 +13,33 @@ import kotlinx.coroutines.launch
 import org.jellyfin.sdk.model.api.BaseItemDto
 
 /**
- * What every browse screen shares: the hero's full-item lookups (for badges), My List toggling
- * and the saved focus position.
+ * What every browse screen shares: the hero's full-item lookups (for badges), My List toggling,
+ * the saved focus position, and one refresh at a time that remembers the [UserDataVersion] it
+ * loaded.
  */
-abstract class BrowseViewModel(protected val library: LibraryRepository, val session: ActiveSession) : ViewModel() {
+abstract class BrowseViewModel(
+    protected val library: LibraryRepository,
+    val session: ActiveSession,
+    protected val versions: UserDataVersion,
+) : ViewModel() {
     val focus = BrowseFocus()
+
+    /** The user-data version the screen shows (see [RefreshOnUserData]). */
+    val loaded = UserDataVersion.Loaded()
+    private var refreshJob: Job? = null
+
+    /**
+     * Runs [block] as the screen's refresh: a newer refresh cancels an older one still running,
+     * so two can't race to write the state. My List overrides are dropped once fresh rows are in.
+     */
+    protected fun launchRefresh(block: suspend () -> Unit): Job {
+        refreshJob?.cancel()
+        loaded.mark(versions.version.value)
+        return launchSafely {
+            block()
+            listOverrides.clear()
+        }.also { refreshJob = it }
+    }
 
     /** Full items (media streams for badges), fetched once per item the hero shows. */
     private val detailCache = mutableStateMapOf<String, BaseItemDto>()
@@ -37,8 +60,9 @@ abstract class BrowseViewModel(protected val library: LibraryRepository, val ses
         return null
     }
 
+    /** The rows' own data wins over [details]' copy, which isn't fetched again after a refresh. */
     fun inMyList(item: BaseItemDto): Boolean =
-        listOverrides[item.id.toString()] ?: detailCache[item.id.toString()]?.userData?.isFavorite ?: item.userData?.isFavorite ?: false
+        listOverrides[item.id.toString()] ?: item.userData?.isFavorite ?: detailCache[item.id.toString()]?.userData?.isFavorite ?: false
 
     open fun toggleMyList(item: BaseItemDto) {
         val key = item.id.toString()
@@ -46,7 +70,7 @@ abstract class BrowseViewModel(protected val library: LibraryRepository, val ses
         listOverrides[key] = target
         viewModelScope.launch {
             runCatching { library.setFavorite(session, item.id, target) }
-                .onSuccess { listOverrides[key] = it; onMyListChanged() }
+                .onSuccess { listOverrides[key] = it; versions.bumpFrom(loaded); onMyListChanged() }
                 .onFailure { if (it !is CancellationException) listOverrides[key] = !target }
         }
     }

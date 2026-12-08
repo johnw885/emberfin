@@ -55,6 +55,9 @@ import com.johnw.emberfin.ui.Dimens
 import com.johnw.emberfin.ui.ItemFormat
 import com.johnw.emberfin.ui.LandscapeTile
 import com.johnw.emberfin.ui.PosterTile
+import com.johnw.emberfin.ui.PersonTile
+import com.johnw.emberfin.ui.Art
+import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinIcons
 import com.johnw.emberfin.ui.EmberfinType
@@ -90,10 +93,14 @@ fun SearchScreen(nav: AppNavigator, vm: SearchViewModel = koinViewModel()) {
         vm.lastResult = item.id.toString()
         openItem(nav, item)
     }
+    val openPerson: (BaseItemDto) -> Unit = { person ->
+        vm.lastResult = person.id.toString()
+        nav.person(person.id.toString())
+    }
 
     LaunchedEffect(Unit) {
         val back = vm.lastResult
-        if (back != null && (state.titles + state.episodes).any { it.id.toString() == back }) {
+        if (back != null && (state.titles + state.episodes + state.people).any { it.id.toString() == back }) {
             runCatching { restore.requestFocus() }.onFailure { runCatching { firstKey.requestFocus() } }
         } else {
             runCatching { firstKey.requestFocus() }
@@ -126,7 +133,7 @@ fun SearchScreen(nav: AppNavigator, vm: SearchViewModel = koinViewModel()) {
             firstKey = firstKey,
             modifier = Modifier.width(300.dp).fillMaxHeight().padding(start = Dimens.ScreenPadding, top = 40.dp),
         )
-        Results(state, vm, open, restore, Modifier.weight(1f).fillMaxHeight())
+        Results(state, vm, open, openPerson, restore, Modifier.weight(1f).fillMaxHeight())
     }
 }
 
@@ -215,6 +222,7 @@ private fun Results(
     state: SearchState,
     vm: SearchViewModel,
     open: (BaseItemDto) -> Unit,
+    openPerson: (BaseItemDto) -> Unit,
     restore: FocusRequester,
     modifier: Modifier,
 ) {
@@ -229,7 +237,7 @@ private fun Results(
         val heading = when {
             state.error != null -> null
             state.suggestions -> "Recently added"
-            state.titles.isEmpty() && state.episodes.isEmpty() && !state.loading -> null
+            state.titles.isEmpty() && state.episodes.isEmpty() && state.people.isEmpty() && !state.loading -> null
             state.titles.isNotEmpty() -> "Movies & shows"
             else -> null
         }
@@ -243,7 +251,7 @@ private fun Results(
                 }
             }
         }
-        if (!state.suggestions && !state.loading && state.error == null && state.titles.isEmpty() && state.episodes.isEmpty()) {
+        if (!state.suggestions && !state.loading && state.error == null && state.titles.isEmpty() && state.episodes.isEmpty() && state.people.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     "No matches for “${state.query.trim()}”. Try another title, or fewer letters.",
@@ -259,6 +267,18 @@ private fun Results(
                 onClick = { open(item) },
                 modifier = restoreModifier(item, vm, restore),
             )
+        }
+        if (state.people.isNotEmpty()) {
+            header("People")
+            items(state.people, key = { "p" + it.id }) { person ->
+                PersonTile(
+                    art = ImageUrls.person(api, person)?.let { Art(it.url, it.blurHash) },
+                    name = person.name.orEmpty(),
+                    role = null,
+                    onClick = { openPerson(person) },
+                    modifier = restoreModifier(person, vm, restore),
+                )
+            }
         }
         if (state.episodes.isNotEmpty()) {
             header("Episodes & videos")

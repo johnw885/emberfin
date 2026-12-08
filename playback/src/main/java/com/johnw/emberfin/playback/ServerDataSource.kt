@@ -5,7 +5,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 
 /**
@@ -30,7 +29,7 @@ object ServerDataSource {
     }
 
     /** scheme://host:port, so http://x:8096/a and http://x:8096/b match. Null for anything that isn't http(s). */
-    fun origin(url: String): String? = url.toHttpUrlOrNull()?.let { "${it.scheme}://${it.host}:${it.port}" }
+    fun origin(url: String): String? = com.johnw.emberfin.data.ApiHealth.origin(url)
 
     /** Whether [url] goes to the server whose origin is [serverOrigin]. */
     fun isServer(url: String, serverOrigin: String?): Boolean = serverOrigin != null && origin(url) == serverOrigin

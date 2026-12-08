@@ -32,6 +32,10 @@ import com.johnw.emberfin.ui.LandscapeTile
 import com.johnw.emberfin.ui.PosterTile
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinType
+import com.johnw.emberfin.data.UserDataVersion
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,25 +46,32 @@ enum class GridKind(val title: String) { MyList("My List"), HomeVideos("Home Vid
 
 data class SimpleGridState(val items: List<BaseItemDto> = emptyList(), val loading: Boolean = true, val error: String? = null)
 
-/** My List (favourites, posters) or Home Videos (newest first, 16:9 stills). */
-class GridViewModel(library: LibraryRepository, session: ActiveSession, val kind: GridKind) : BrowseViewModel(library, session) {
+/** My List (favourites, posters) or Home Videos (every home-video library, newest first, 16:9 stills). */
+class GridViewModel(
+    library: LibraryRepository,
+    session: ActiveSession,
+    versions: UserDataVersion,
+    val kind: GridKind,
+) : BrowseViewModel(library, session, versions) {
     private val _state = MutableStateFlow(SimpleGridState())
     val state: StateFlow<SimpleGridState> = _state.asStateFlow()
     var lastFocused = 0
 
     init { refresh() }
 
-    fun refresh() = launchSafely {
+    fun refresh() = launchRefresh {
         val items = when (kind) {
             GridKind.MyList -> library.favorites(session, limit = 300)
-            GridKind.HomeVideos -> {
-                val view = library.views(session).firstOrNull(LibraryRepository::isHomeVideos)
-                if (view == null) emptyList()
-                else library.page(
-                    session,
-                    LibraryQuery(parentId = view.id, kinds = LibraryRepository.HomeVideoKinds, sort = LibrarySort.Released),
-                    start = 0, limit = 500,
-                ).items
+            GridKind.HomeVideos -> coroutineScope {
+                library.views(session).filter(LibraryRepository::isHomeVideos).map { view ->
+                    async {
+                        library.page(
+                            session,
+                            LibraryQuery(parentId = view.id, kinds = LibraryRepository.HomeVideoKinds, sort = LibrarySort.Released),
+                            start = 0, limit = 500,
+                        ).items
+                    }
+                }.awaitAll().let(::newestFirst)
             }
         }
         _state.value = SimpleGridState(items, loading = false)
@@ -70,6 +81,10 @@ class GridViewModel(library: LibraryRepository, session: ActiveSession, val kind
         _state.update { it.copy(loading = false, error = com.johnw.emberfin.home.loadError(kind.title, e)) }
     }
 }
+
+/** Home videos from several libraries in one list: newest first, undated ones last. Pure, so it's unit-tested. */
+internal fun newestFirst(libraries: List<List<BaseItemDto>>): List<BaseItemDto> =
+    libraries.flatten().distinctBy { it.id }.sortedWith(compareByDescending(nullsFirst()) { it.premiereDate })
 
 @Composable
 fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseItemDto) -> Unit) {
@@ -103,14 +118,14 @@ fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseIt
                     LandscapeTile(
                         art = ItemFormat.landscape(vm.session.api, item), title = item.name.orEmpty(),
                         subtitle = item.premiereDate?.toLocalDate()?.toString(), progress = ItemFormat.progress(item),
-                        played = ItemFormat.played(item), onLongClick = com.johnw.emberfin.browse.itemMenuAction(item),
+                        played = ItemFormat.played(item), onLongClick = com.johnw.emberfin.browse.itemMenuAction(item, vm::inMyList),
                         onClick = { onPlay(item) }, onFocus = { vm.lastFocused = i }, modifier = m,
                     )
                 } else {
                     PosterTile(
                         art = ItemFormat.poster(vm.session.api, item), title = ItemFormat.title(item),
                         progress = ItemFormat.progress(item), played = ItemFormat.played(item), showCaption = true,
-                        onLongClick = com.johnw.emberfin.browse.itemMenuAction(item),
+                        onLongClick = com.johnw.emberfin.browse.itemMenuAction(item, vm::inMyList),
                         onClick = { onOpen(item) }, onFocus = { vm.lastFocused = i }, modifier = m,
                     )
                 }

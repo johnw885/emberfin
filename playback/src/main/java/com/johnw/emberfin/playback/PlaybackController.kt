@@ -374,19 +374,29 @@ class PlaybackController(
         reportScope.launch { r.progress(pos, paused, audio, sub) }
     }
 
-    private fun finishReporting(failed: Boolean) {
+    private fun finishReporting(failed: Boolean, onReported: () -> Unit = {}) {
         progressJob?.cancel()
         val r = reporter ?: return
         reporter = null
         if (!started) return
         val pos = player.currentPosition
-        reportScope.launch { r.stop(pos, failed) }
+        reportScope.launch {
+            try {
+                r.stop(pos, failed)
+            } finally {
+                onReported()
+            }
+        }
     }
 
-    /** Stops playback; the final report leaves the resume point on the server. */
-    fun release() {
+    /**
+     * Stops playback; the final report leaves the resume point on the server. [onReported] runs
+     * once that report is done (not at all when nothing was played), so browse screens can reload
+     * Continue Watching and progress.
+     */
+    fun release(onReported: () -> Unit = {}) {
         if (released) return
-        finishReporting(failed = player.playerError != null)
+        finishReporting(failed = player.playerError != null, onReported = onReported)
         released = true
         endDisplayHold(resume = false)
         _displayMode.value = 0

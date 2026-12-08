@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.Thumbs
+import com.johnw.emberfin.data.UserDataVersion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -41,20 +42,27 @@ data class DetailsState(
 class DetailsViewModel(
     private val library: LibraryRepository,
     val session: ActiveSession,
+    private val versions: UserDataVersion,
     private val itemId: String,
 ) : ViewModel() {
     private val _state = MutableStateFlow(DetailsState())
     val state: StateFlow<DetailsState> = _state.asStateFlow()
     private var episodesJob: Job? = null
+    private var loadJob: Job? = null
+
+    /** The user-data version on screen; the screen reloads when it's behind. */
+    val loaded = UserDataVersion.Loaded()
 
     /** Key of the element focused last ("play", "ep:<id>", "sim:<id>", "cast:<id>"), restored on return. */
     var focusKey: String = "play"
 
     init { load() }
 
-    /** Called on first load and when coming back from the player (progress and Next Up changed). */
+    /** Called on first load and whenever the user's data changed (back from the player: progress and Next Up). */
     fun load() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loaded.mark(versions.version.value)
+        loadJob = viewModelScope.launch {
             try {
                 val opened = library.item(session, itemId.toUUID())
                 val title = if (opened.type == BaseItemKind.EPISODE) opened.seriesId?.let { library.item(session, it) } ?: opened else opened
@@ -111,7 +119,7 @@ class DetailsViewModel(
         _state.update { it.copy(thumbs = thumbs) }
         viewModelScope.launch {
             runCatching { library.setThumbs(session, title.id, thumbs) }
-                .onSuccess { data -> _state.update { it.copy(thumbs = Thumbs.of(data)) } }
+                .onSuccess { data -> _state.update { it.copy(thumbs = Thumbs.of(data)) }; versions.bumpFrom(loaded) }
                 .onFailure { if (it !is CancellationException) _state.update { s -> s.copy(thumbs = before) } }
         }
     }
@@ -146,7 +154,7 @@ class DetailsViewModel(
         _state.update { it.copy(played = played) }
         viewModelScope.launch {
             runCatching { library.setPlayed(session, title.id, played) }
-                .onSuccess { load() }
+                .onSuccess { versions.bump(); load() }
                 .onFailure { if (it !is CancellationException) _state.update { s -> s.copy(played = before) } }
         }
     }
@@ -157,7 +165,7 @@ class DetailsViewModel(
         _state.update { it.copy(inMyList = target) }
         viewModelScope.launch {
             runCatching { library.setFavorite(session, title.id, target) }
-                .onSuccess { v -> _state.update { it.copy(inMyList = v) } }
+                .onSuccess { v -> _state.update { it.copy(inMyList = v) }; versions.bumpFrom(loaded) }
                 .onFailure { if (it !is CancellationException) _state.update { s -> s.copy(inMyList = !target) } }
         }
     }

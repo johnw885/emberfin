@@ -12,6 +12,7 @@ import com.johnw.emberfin.data.CollectionGrouping
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.Recommendations
 import com.johnw.emberfin.data.SessionManager
+import com.johnw.emberfin.data.UserDataVersion
 import kotlinx.coroutines.flow.first
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.isUnreachable
@@ -45,7 +46,8 @@ class HomeViewModel(
     session: ActiveSession,
     private val cache: RowCache,
     private val sessions: SessionManager,
-) : BrowseViewModel(library, session) {
+    versions: UserDataVersion,
+) : BrowseViewModel(library, session, versions) {
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
     /** Kids mode (read on every refresh, so turning it on or off in Settings applies on return). */
@@ -68,7 +70,7 @@ class HomeViewModel(
         }
     }
 
-    fun refresh() = launchSafely {
+    fun refresh() = launchRefresh {
         val wasKids = kids
         kids = sessions.lock(session.account).first().kids
         if (kids != wasKids) _state.value = HomeState()

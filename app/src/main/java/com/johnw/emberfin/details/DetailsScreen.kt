@@ -41,8 +41,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import com.johnw.emberfin.browse.TitleArt
@@ -88,11 +86,10 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
     val api = vm.session.api
     val listState = rememberLazyListState()
     val restore = remember { FocusRequester() }
-    var returned by remember { mutableStateOf(false) }
 
     BackHandler { nav.back() }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { returned = true }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (returned) { returned = false; vm.load() } }
+    // Back from the player (progress, Next Up), or the title changed on another client.
+    com.johnw.emberfin.browse.RefreshOnUserData(vm.loaded, vm::load)
     LaunchedEffect(title != null) { if (title != null) runCatching { restore.requestFocus() } }
 
     fun Modifier.track(key: String): Modifier =

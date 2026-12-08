@@ -10,6 +10,7 @@ import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.ServerRepository
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.data.SessionStore
+import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.data.db.EmberfinDatabase
 import com.johnw.emberfin.data.db.RoomRowCache
 import com.johnw.emberfin.details.DetailsViewModel
@@ -45,19 +46,20 @@ fun appModule(app: EmberfinApp) = module {
     single { AuthRepository(get()) }
     single { SessionManager(get(), get(), get(), get(), get()) }
     single { LibraryRepository() }
+    single { UserDataVersion() }
     single { EmberfinDatabase.create(get()) }
     single<RowCache> { RoomRowCache(get<EmberfinDatabase>().screenCache()) }
     single { PreviewPlayer(get()) }
     single { SeriesTracks(get<EmberfinDatabase>().seriesTracks()) }
-    single { RemoteControl(get(), get()) }
+    single { RemoteControl(get(), get(), get()) }
 
     viewModel { ProfilesViewModel(get(), get()) }
     viewModel { AddProfileViewModel(get(), get(), get()) }
     viewModel { MainViewModel(get(), get<SessionManager>().require(), get()) }
-    viewModel { HomeViewModel(get(), get<SessionManager>().require(), get(), get()) }
-    viewModel { (tab: Tab) -> LibraryTabViewModel(get(), get<SessionManager>().require(), get(), tab) }
-    viewModel { (kind: GridKind) -> GridViewModel(get(), get<SessionManager>().require(), kind) }
-    viewModel { (itemId: String) -> DetailsViewModel(get(), get<SessionManager>().require(), itemId) }
+    viewModel { HomeViewModel(get(), get<SessionManager>().require(), get(), get(), get()) }
+    viewModel { (tab: Tab) -> LibraryTabViewModel(get(), get<SessionManager>().require(), get(), get(), tab) }
+    viewModel { (kind: GridKind) -> GridViewModel(get(), get<SessionManager>().require(), get(), kind) }
+    viewModel { (itemId: String) -> DetailsViewModel(get(), get<SessionManager>().require(), get(), itemId) }
     viewModel { (personId: String) -> PersonViewModel(get(), get<SessionManager>().require(), personId) }
     viewModel { SearchViewModel(get(), get<SessionManager>().require()) }
     viewModel { SettingsViewModel(get(), get(), get<SessionManager>().require()) }

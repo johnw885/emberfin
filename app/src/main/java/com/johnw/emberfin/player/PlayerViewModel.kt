@@ -600,7 +600,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     }
 
     override fun onCleared() {
-        controller.release()
+        // Browse screens reload progress and Continue Watching once the server has the stop.
+        controller.release(onReported = { app.userData.bump() })
     }
 
     private fun resumePosition(item: BaseItemDto): Long {

@@ -96,6 +96,12 @@ object ImageUrls {
         return ImageRef(url(api, person.id, ImageType.PRIMARY, tag, width), blur(person.imageBlurHashes, ImageType.PRIMARY, tag))
     }
 
+    /** A person found by search (a Person item rather than a cast entry). */
+    fun person(api: ApiClient, person: BaseItemDto, width: Int = Width.PERSON): ImageRef? {
+        val tag = person.imageTags?.get(ImageType.PRIMARY) ?: return null
+        return ImageRef(url(api, person.id, ImageType.PRIMARY, tag, width), blur(person.imageBlurHashes, ImageType.PRIMARY, tag))
+    }
+
     fun user(api: ApiClient, userId: UUID, tag: String?, width: Int = Width.AVATAR): ImageRef? {
         if (tag == null) return null
         return ImageRef(api.imageApi.getUserImageUrl(userId = userId, tag = tag) + "&fillWidth=$width&quality=$QUALITY", null)

@@ -1,7 +1,11 @@
 package com.johnw.emberfin.data
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
@@ -9,6 +13,7 @@ import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.genreApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.movieApi
+import org.jellyfin.sdk.api.client.extensions.personApi
 import org.jellyfin.sdk.api.client.extensions.playlistApi
 import org.jellyfin.sdk.api.client.extensions.showApi
 import org.jellyfin.sdk.api.client.extensions.userDataApi
@@ -52,8 +57,12 @@ data class LibraryQuery(
 
 data class Page(val items: List<BaseItemDto>, val total: Int)
 
-/** Every library read the browse screens make. All calls run on IO. */
-class LibraryRepository {
+/** Every library read the browse screens make. All calls run on IO. A Koin singleton. */
+class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
+    /** Collection membership per account: 1 + one request per collection, so kept for a while and shared. */
+    private val membershipCache = SharedLoadCache<String, Map<UUID, BaseItemDto>>(
+        CoroutineScope(SupervisorJob() + Dispatchers.IO), MEMBERSHIP_TTL_MS, clock,
+    )
     private val imageTypes = listOf(ImageType.PRIMARY, ImageType.THUMB, ImageType.BACKDROP, ImageType.LOGO)
     private val listFields = listOf(ItemFields.OVERVIEW, ItemFields.GENRES, ItemFields.PRIMARY_IMAGE_ASPECT_RATIO)
 
@@ -166,6 +175,11 @@ class LibraryRepository {
         ).content.items
     }
 
+    /** Search people (cast and crew) by name. */
+    suspend fun searchPeople(s: ActiveSession, term: String, limit: Int = 20): List<BaseItemDto> = io {
+        s.api.personApi.getPersons(searchTerm = term, limit = limit, userId = s.userId, enableImages = true).content.items
+    }
+
     /** Search suggestions before anything is typed: the newest movies and series. */
     suspend fun recentlyAdded(s: ActiveSession, limit: Int = 21): List<BaseItemDto> = items(
         s, kinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES), sortBy = listOf(ItemSortBy.DATE_CREATED),
@@ -210,17 +224,24 @@ class LibraryRepository {
 
     /**
      * Which collection each title belongs to (title id → collection), for showing a collection as
-     * one tile. A title in several collections maps to the first by name.
+     * one tile. A title in several collections maps to the first by name. Kept per account for
+     * [MEMBERSHIP_TTL_MS]; Home and the tabs share one load.
      */
-    suspend fun collectionMembership(s: ActiveSession): Map<UUID, BaseItemDto> = coroutineScope {
+    suspend fun collectionMembership(s: ActiveSession): Map<UUID, BaseItemDto> =
+        membershipCache.get(s.account.key) { loadMembership(s) }
+
+    private suspend fun loadMembership(s: ActiveSession): Map<UUID, BaseItemDto> = coroutineScope {
         val sets = collections(s, limit = 200)
+        val permits = Semaphore(MEMBERSHIP_PARALLEL)
         sets.map { set ->
             async {
-                optionalIo {
-                    s.api.libraryApi.getItems(
-                        GetItemsRequest(userId = s.userId, parentId = set.id, enableImages = false, enableUserData = false),
-                    ).content.items.map { it.id to set }
-                }.orEmpty()
+                permits.withPermit {
+                    optionalIo {
+                        s.api.libraryApi.getItems(
+                            GetItemsRequest(userId = s.userId, parentId = set.id, enableImages = false, enableUserData = false),
+                        ).content.items.map { it.id to set }
+                    }.orEmpty()
+                }
             }
         }.awaitAll().flatten().reversed().toMap()
     }
@@ -360,6 +381,9 @@ class LibraryRepository {
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
     companion object {
+        const val MEMBERSHIP_TTL_MS = 15 * 60 * 1000L
+        /** At most this many collection requests at once. */
+        const val MEMBERSHIP_PARALLEL = 6
         val MovieKinds = listOf(BaseItemKind.MOVIE)
         val ShowKinds = listOf(BaseItemKind.SERIES)
         val HomeVideoKinds = listOf(BaseItemKind.VIDEO, BaseItemKind.MOVIE)

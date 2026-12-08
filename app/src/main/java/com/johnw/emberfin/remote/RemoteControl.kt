@@ -3,9 +3,9 @@ package com.johnw.emberfin.remote
 import android.util.Log
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.SessionManager
+import com.johnw.emberfin.data.UserDataVersion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,10 +40,10 @@ data class RemoteMessage(val header: String?, val text: String, val timeoutMs: L
  * Jellyfin web's "Play on"): tells the server what this client accepts
  * (`POST /Sessions/Capabilities/Full`) and listens on the server's WebSocket while the app is in
  * the foreground with a profile active. Commands come out as flows; the navigation host handles
- * [play], the player handles [playstate], [commands] and [enqueue], browse screens refresh on
- * [userDataChanged].
+ * [play], the player handles [playstate], [commands] and [enqueue]. UserDataChanged bumps
+ * [UserDataVersion], which browse screens refresh on.
  */
-class RemoteControl(private val sessions: SessionManager, private val scope: CoroutineScope) {
+class RemoteControl(private val sessions: SessionManager, private val scope: CoroutineScope, private val userData: UserDataVersion) {
     private val foreground = MutableStateFlow(false)
 
     private val _play = MutableSharedFlow<PlayRequest>(extraBufferCapacity = 4)
@@ -63,10 +63,6 @@ class RemoteControl(private val sessions: SessionManager, private val scope: Cor
 
     private val _message = MutableStateFlow<RemoteMessage?>(null)
     val message: StateFlow<RemoteMessage?> = _message.asStateFlow()
-
-    private val _userDataChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    /** Watched state, resume points, favourites or ratings changed on the server (any client). */
-    val userDataChanged: SharedFlow<Unit> = _userDataChanged.asSharedFlow()
 
     fun start() {
         scope.launch {
@@ -102,7 +98,7 @@ class RemoteControl(private val sessions: SessionManager, private val scope: Cor
                 if (command.name == GeneralCommandType.DISPLAY_MESSAGE) showMessage(command) else _commands.tryEmit(command)
             }
         }
-        launch { socket.subscribe<UserDataChangedMessage>().collect { _userDataChanged.tryEmit(Unit) } }
+        launch { socket.subscribe<UserDataChangedMessage>().collect { userData.bump(remote = true) } }
     }
 
     private fun showMessage(command: GeneralCommand) {

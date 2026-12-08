@@ -37,13 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.browse.BrowseActions
 import com.johnw.emberfin.browse.LocalAutoFocus
+import com.johnw.emberfin.browse.RefreshOnUserData
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.data.LibraryRepository
@@ -62,7 +61,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import com.johnw.emberfin.data.SessionManager
@@ -101,7 +99,6 @@ class MainViewModel(private val library: LibraryRepository, val session: ActiveS
  * focus while you move between tabs. Back from content goes to the nav; Back on another tab
  * goes Home; Back on Home's nav leaves the app.
  */
-@OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     val tabs by vm.tabs.collectAsStateWithLifecycle()
@@ -115,18 +112,10 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     val activity = LocalActivity.current
     val health: ApiHealth = koinInject()
     val unreachable by health.unreachable.collectAsStateWithLifecycle()
-    // Bumped to make the visible tab reload (Retry, or the server coming back).
+    // Bumped to make the visible tab reload (Retry, the server coming back, a change from the
+    // tile menu). Changes to watched state, resume points or My List (here, in the player or on
+    // another client) reload a tab through RefreshOnUserData instead.
     var reload by remember { mutableIntStateOf(0) }
-    // Watched state, resume points or My List changed on the server (a phone, Jellyfin web, another
-    // TV): reload the visible tab, a few seconds later so a burst of changes reloads once. Under the
-    // player or Details the tab is stopped, and RefreshOnReturn reloads it on the way back.
-    val remote: com.johnw.emberfin.remote.RemoteControl = koinInject()
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(remote) {
-        remote.userDataChanged.debounce(USER_DATA_DEBOUNCE_MS).collect {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) reload++
-        }
-    }
     LaunchedEffect(unreachable) {
         if (unreachable) {
             // Keep trying quietly; any answer from the server clears the banner.
@@ -178,20 +167,20 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
             when (current) {
                 Tab.Home -> {
                     val home: HomeViewModel = koinViewModel(key = "home")
-                    RefreshOnReturn(home::refresh)
+                    RefreshOnUserData(home.loaded, home::refresh)
                     ReloadOn(reload, home::refresh)
                     HomeScreen(home, actions.withList(home::toggleMyList))
                 }
                 Tab.Shows, Tab.Movies -> {
                     val lib: LibraryTabViewModel = koinViewModel(key = current.name) { parametersOf(current) }
-                    RefreshOnReturn(lib::refresh)
+                    RefreshOnUserData(lib.loaded, lib::refresh)
                     ReloadOn(reload, lib::refresh)
                     LibraryTabScreen(lib, actions.withList(lib::toggleMyList))
                 }
                 Tab.MyList, Tab.HomeVideos -> {
                     val kind = if (current == Tab.MyList) GridKind.MyList else GridKind.HomeVideos
                     val grid: GridViewModel = koinViewModel(key = kind.name) { parametersOf(kind) }
-                    RefreshOnReturn(grid::refresh)
+                    RefreshOnUserData(grid.loaded, grid::refresh)
                     ReloadOn(reload, grid::refresh)
                     GridScreen(grid, onOpen = actions.open, onPlay = actions.play)
                 }
@@ -269,17 +258,3 @@ private fun OfflineBanner(server: String, onRetry: () -> Unit, modifier: Modifie
 }
 
 private const val RETRY_MS = 15_000L
-private const val USER_DATA_DEBOUNCE_MS = 3_000L
-
-/** Refresh a tab when coming back from Details or the player (resume points, My List). */
-@Composable
-private fun RefreshOnReturn(refresh: () -> Unit) {
-    var stopped by remember { mutableStateOf(false) }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stopped = true }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (stopped) {
-            stopped = false
-            refresh()
-        }
-    }
-}

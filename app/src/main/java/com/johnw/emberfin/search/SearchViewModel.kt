@@ -7,6 +7,8 @@ import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.isUnreachable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +53,8 @@ data class SearchState(
     val titles: List<BaseItemDto> = emptyList(),
     /** Episodes and home videos (stills). */
     val episodes: List<BaseItemDto> = emptyList(),
+    /** Cast and crew whose name matches. */
+    val people: List<BaseItemDto> = emptyList(),
     /** True while nothing is typed: [titles] are "Recently added" suggestions. */
     val suggestions: Boolean = true,
     val loading: Boolean = false,
@@ -91,11 +95,22 @@ class SearchViewModel(private val library: LibraryRepository, val session: Activ
         try {
             if (term == null) {
                 val recent = library.recentlyAdded(session)
-                _state.update { it.copy(titles = recent, episodes = emptyList(), suggestions = true, loading = false) }
-            } else {
+                _state.update { it.copy(titles = recent, episodes = emptyList(), people = emptyList(), suggestions = true, loading = false) }
+            } else coroutineScope {
+                // People alongside titles; a people search that fails on its own just shows none.
+                val people = async {
+                    try {
+                        library.searchPeople(session, term)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (e.isUnreachable()) throw e
+                        emptyList()
+                    }
+                }
                 val found = library.search(session, term)
                 val (titles, others) = found.partition { it.type == BaseItemKind.MOVIE || it.type == BaseItemKind.SERIES }
-                _state.update { it.copy(titles = titles, episodes = others, suggestions = false, loading = false) }
+                _state.update { it.copy(titles = titles, episodes = others, people = people.await(), suggestions = false, loading = false) }
             }
         } catch (e: CancellationException) {
             throw e
