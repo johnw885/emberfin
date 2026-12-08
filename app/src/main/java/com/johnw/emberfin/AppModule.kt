@@ -40,7 +40,7 @@ fun appModule(app: EmberfinApp) = module {
     single { ApiHealth() }
     single { SessionStore(get()) }
     single { AccountStore(get()) }
-    single { SettingsStore(get(), get()) }
+    single { SettingsStore(get()) }
     single { JellyfinClientFactory(get(), get(), BuildConfig.VERSION_NAME, get()) }
     single { ServerRepository(get()) }
     single { AuthRepository(get()) }

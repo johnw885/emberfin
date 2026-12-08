@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,9 +38,11 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.johnw.emberfin.data.Pin
+import com.johnw.emberfin.data.PinGuard
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinIcons
 import com.johnw.emberfin.ui.EmberfinType
+import kotlinx.coroutines.delay
 
 /**
  * A 4-digit PIN pad for the remote (the Streamer's remote has no number keys): a 3×4 keypad,
@@ -52,12 +55,24 @@ fun PinPad(
     onComplete: (String) -> String?,
     onDismiss: () -> Unit,
     subtitle: String? = null,
+    /** Wall-clock ms until which the pad refuses digits (too many wrong PINs); 0 = open. */
+    lockedUntil: Long = 0,
 ) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val waitMs = (lockedUntil - now).coerceAtLeast(0)
+    LaunchedEffect(lockedUntil) {
+        now = System.currentTimeMillis()
+        while (lockedUntil > now) {
+            delay(250)
+            now = System.currentTimeMillis()
+        }
+    }
 
     fun type(d: Char) {
+        if (lockedUntil > System.currentTimeMillis()) { pin = ""; return }
         if (pin.length >= Pin.LENGTH) return
         pin += d
         error = null
@@ -106,7 +121,8 @@ fun PinPad(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text(error ?: " ", style = EmberfinType.meta, color = Emberfin.colors.error)
+            val message = if (waitMs > 0) "Too many wrong PINs. Try again in ${PinGuard.describe(waitMs)}." else error
+            Text(message ?: " ", style = EmberfinType.meta, color = Emberfin.colors.error)
             Spacer(Modifier.height(8.dp))
             val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "<")
             keys.chunked(3).forEach { line ->

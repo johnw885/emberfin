@@ -129,7 +129,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     val api: ApiClient = session.api
     val authorizationHeader: String = app.clients.authorizationHeader(session.account.accessToken)
     private val userId: UUID = session.userId
-    private val appSettings = app.settings.snapshot()
+    private val appSettings = app.settings.snapshot(session.account.key)
     val settings: PlaybackSettings = appSettings.playback()
     private val audioPolicy = AudioTrackPolicy(settings.preferAtmos)
     private val negotiator = PlaybackNegotiator(

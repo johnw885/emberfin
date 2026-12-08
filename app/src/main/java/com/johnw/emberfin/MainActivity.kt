@@ -63,13 +63,13 @@ class MainActivity : ComponentActivity() {
         // `--ei max_bitrate <bps>` sets the quality cap, `--es frame_rate OFF|SEAMLESS|ALWAYS` the frame-rate mode.
         if (intent.hasExtra("max_bitrate")) {
             val bps = intent.getIntExtra("max_bitrate", 0)
-            lifecycleScope.launch { settings.update { it.copy(maxBitrate = bps) } }
+            lifecycleScope.launch { settings.update(null) { it.copy(maxBitrate = bps) } }
         }
         // `--ez offline true|false` makes the active server look unreachable (tests the retry banner).
         if (intent.hasExtra("offline")) health.simulateOffline = intent.getBooleanExtra("offline", false)
         intent.getStringExtra("frame_rate")?.let { v ->
             com.johnw.emberfin.playback.FrameRateMode.entries.firstOrNull { it.name == v }?.let { mode ->
-                lifecycleScope.launch { settings.update { it.copy(frameRateMode = mode) } }
+                lifecycleScope.launch { settings.update(null) { it.copy(frameRateMode = mode) } }
             }
         }
         // `--ei still_watching_episodes <n>` / `--el still_watching_idle_ms <ms>`: ask sooner, for testing the prompt.

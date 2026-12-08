@@ -1,5 +1,6 @@
 package com.johnw.emberfin.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.client.extensions.sessionApi
 import org.jellyfin.sdk.api.client.extensions.systemApi
 import org.jellyfin.sdk.api.client.extensions.userApi
@@ -36,12 +38,33 @@ class SessionManager(
     /** A profile whose sign-in the server no longer accepts; the app sends the user to sign in again. */
     val expired: SharedFlow<Account> = _expired.asSharedFlow()
 
+    private val gate = RejectionGate()
+
     init {
         scope.launch {
+            // One 401 isn't proof (a proxy hiccup, a server restart): ask the server who we are with
+            // the same token, and only expire when that is a 401 too. Collecting one at a time means
+            // one check at a time; the check's own 401 comes back through ApiHealth and lands
+            // inside the gate's one-minute window, so it doesn't start a second check.
             health.authRejected.collect { token ->
                 val active = _current.value?.account ?: return@collect
-                if (active.accessToken == token) expire(active)
+                if (active.accessToken != token || !gate.tryStart(System.currentTimeMillis())) return@collect
+                if (confirmRejected(active) && _current.value?.account?.accessToken == token) expire(active)
             }
+        }
+    }
+
+    /** True only when the server answers 401 to `/Users/Me` with [account]'s token. */
+    private suspend fun confirmRejected(account: Account): Boolean = withContext(Dispatchers.IO) {
+        try {
+            factory.create(account.serverUrl, account.accessToken).userApi.getCurrentUser()
+            false
+        } catch (e: InvalidStatusException) {
+            e.status == 401
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false // Unreachable or anything else: keep the profile.
         }
     }
 
@@ -140,5 +163,18 @@ class SessionManager(
         } ?: return // Server unreachable: try again next launch.
         store.upsertAndActivate(account)
         legacy.clearLegacySession()
+    }
+}
+
+/** Lets a sign-in check start at most once per [intervalMs]. */
+class RejectionGate(private val intervalMs: Long = 60_000) {
+    private var last: Long? = null
+
+    @Synchronized
+    fun tryStart(now: Long): Boolean {
+        val prev = last
+        if (prev != null && now - prev < intervalMs) return false
+        last = now
+        return true
     }
 }

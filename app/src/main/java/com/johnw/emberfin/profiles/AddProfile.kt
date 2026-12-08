@@ -63,12 +63,21 @@ import org.koin.compose.viewmodel.koinViewModel
 sealed interface AddStep {
     data object Server : AddStep
     data class Method(val server: ServerInfo, val users: List<String>) : AddStep
-    data class QuickConnect(val server: ServerInfo, val code: String? = null) : AddStep
+    data class QuickConnect(val server: ServerInfo, val code: String? = null, val expired: Boolean = false) : AddStep
     data class Password(val server: ServerInfo, val username: String = "") : AddStep
     data object Done : AddStep
 }
 
-data class AddState(val step: AddStep = AddStep.Server, val url: String = "", val busy: Boolean = false, val error: String? = null)
+/** A server that answered the LAN broadcast. */
+data class LocalServer(val name: String, val address: String)
+
+data class AddState(
+    val step: AddStep = AddStep.Server,
+    val url: String = "",
+    val busy: Boolean = false,
+    val error: String? = null,
+    val local: List<LocalServer> = emptyList(),
+)
 
 /** Add a profile: server address → Quick Connect or username/password → saved and made active. */
 class AddProfileViewModel(
@@ -84,6 +93,14 @@ class AddProfileViewModel(
         viewModelScope.launch {
             val url = sessions.lastServerUrl.first() ?: BuildConfig.DEV_SERVER_URL
             _state.update { if (it.url.isEmpty()) it.copy(url = url) else it }
+        }
+        viewModelScope.launch {
+            runCatching {
+                servers.discoverLocal().collect { found ->
+                    val server = LocalServer(name = found.name ?: "Jellyfin", address = found.address ?: return@collect)
+                    _state.update { s -> if (s.local.any { it.address == server.address }) s else s.copy(local = s.local + server) }
+                }
+            }
         }
     }
 
@@ -109,10 +126,15 @@ class AddProfileViewModel(
         _state.update { it.copy(step = AddStep.QuickConnect(server), error = null) }
         job?.cancel()
         job = viewModelScope.launch {
+            var started = false
             try {
                 auth.quickConnect(server).collect { s ->
                     when (s) {
-                        is QuickConnectState.Code -> _state.update { it.copy(step = AddStep.QuickConnect(server, s.code)) }
+                        is QuickConnectState.Code -> {
+                            started = true
+                            _state.update { it.copy(step = AddStep.QuickConnect(server, s.code)) }
+                        }
+                        QuickConnectState.Expired -> _state.update { it.copy(step = AddStep.QuickConnect(server, expired = true)) }
                         is QuickConnectState.SignedIn -> {
                             sessions.add(s.account)
                             _state.update { it.copy(step = AddStep.Done) }
@@ -122,7 +144,9 @@ class AddProfileViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(error = "Quick Connect failed (${e.message}). Is it turned on in the server's dashboard?") }
+                val msg = if (started) "Quick Connect stopped (${e.message}). Press Back and try again."
+                else "Quick Connect failed (${e.message}). Is it turned on in the server's dashboard?"
+                _state.update { it.copy(error = msg) }
             }
         }
     }
@@ -184,7 +208,7 @@ fun AddProfileScreen(firstRun: Boolean, onDone: () -> Unit, onBack: () -> Unit, 
         when (val step = state.step) {
             AddStep.Server -> ServerStep(state, firstRun, vm::connect)
             is AddStep.Method -> MethodStep(step, vm)
-            is AddStep.QuickConnect -> QuickConnectStep(step)
+            is AddStep.QuickConnect -> QuickConnectStep(step, onRetry = { vm.quickConnect(step.server) })
             is AddStep.Password -> PasswordStep(step, state.busy) { u, p -> vm.signIn(step.server, u, p) }
             AddStep.Done -> Unit
         }
@@ -207,6 +231,16 @@ private fun ServerStep(state: AddState, firstRun: Boolean, onConnect: (String) -
     TvTextField(url, { url = it }, placeholder = "http://server:8096", keyboard = KeyboardType.Uri, onDone = { onConnect(url) })
     Spacer(Modifier.height(18.dp))
     ActionButton(if (state.busy) "Connecting…" else "Connect", onClick = { onConnect(url) }, modifier = Modifier.focusRequester(button))
+    if (state.local.isNotEmpty()) {
+        Spacer(Modifier.height(26.dp))
+        Text("Servers on your network", style = EmberfinType.meta, color = Emberfin.colors.muted)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            state.local.forEach { server ->
+                ActionButton(server.name, onClick = { url = server.address; onConnect(server.address) })
+            }
+        }
+    }
 }
 
 @Composable
@@ -232,11 +266,17 @@ private fun MethodStep(step: AddStep.Method, vm: AddProfileViewModel) {
 }
 
 @Composable
-private fun QuickConnectStep(step: AddStep.QuickConnect) {
+private fun QuickConnectStep(step: AddStep.QuickConnect, onRetry: () -> Unit) {
     Text("Sign in with Quick Connect", style = EmberfinType.headline, color = Emberfin.colors.onBackground)
     Spacer(Modifier.height(28.dp))
     val code = step.code
-    if (code == null) {
+    if (step.expired) {
+        val retry = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
+        Text("That code expired before it was approved.", style = EmberfinType.title, color = Emberfin.colors.onBackground)
+        Spacer(Modifier.height(18.dp))
+        ActionButton("Get a new code", onClick = onRetry, modifier = Modifier.focusRequester(retry))
+    } else if (code == null) {
         Text("Getting a code…", style = EmberfinType.title, color = Emberfin.colors.muted)
     } else {
         Text(code, style = EmberfinType.display.copy(fontSize = 72.sp, letterSpacing = 14.sp), color = Emberfin.colors.accent)

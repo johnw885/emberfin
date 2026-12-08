@@ -1,24 +1,46 @@
 package com.johnw.emberfin.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.extensions.systemApi
 import org.jellyfin.sdk.api.client.extensions.userApi
+import org.jellyfin.sdk.discovery.RecommendedServerInfoScore
+import org.jellyfin.sdk.model.api.PublicSystemInfo
+import org.jellyfin.sdk.model.api.ServerDiscoveryInfo
 import org.jellyfin.sdk.model.api.UserDto
 
 data class ServerInfo(val url: String, val id: String, val name: String, val version: String)
 
 class ServerRepository(private val factory: JellyfinClientFactory) {
-    /** Normalizes [input] (adds http://, strips a trailing slash) and checks `/System/Info/Public`. */
+    /**
+     * Finds the server behind [input]: the SDK's discovery tries the address as typed plus https/http
+     * and the default ports 8096/8920 when they're left out, and scores each answer. The best-scored
+     * reachable address wins, then the version check.
+     */
     suspend fun check(input: String): Result<ServerInfo> = withContext(Dispatchers.IO) {
         runCatching {
-            val url = normalize(input)
-            val info = factory.create(url).systemApi.getPublicSystemInfo().content
+            val typed = normalize(input)
+            // With no scheme typed, let the SDK try both; with one, keep it (lower-cased).
+            val query = if (hasScheme(input.trim())) typed else typed.removePrefix("http://")
+            val found = factory.jellyfin.discovery.getRecommendedServers(query, RecommendedServerInfoScore.BAD)
+            val best = pickBest(found.map { Candidate(it.address, it.score, it.responseTime, it.systemInfo.getOrNull()) })
+                ?: throw ServerNotFoundException(found.firstOrNull()?.firstIssueOrNull()?.toString())
+            val info = best.info!!
+            val url = best.address.trimEnd('/')
             val version = info.version.orEmpty()
             if (!ServerVersions.isSupported(version)) throw UnsupportedServerException(version)
             ServerInfo(url = url, id = info.id ?: url, name = info.serverName ?: "Jellyfin", version = info.version ?: "?")
         }
     }
+
+    /** One address the discovery tried; [info] is null when it didn't answer. */
+    data class Candidate(val address: String, val score: RecommendedServerInfoScore, val responseMs: Long, val info: PublicSystemInfo?)
+
+    /** Jellyfin servers answering the LAN broadcast (UDP 7359), as they're found. */
+    fun discoverLocal(): Flow<ServerDiscoveryInfo> =
+        factory.jellyfin.discovery.discoverLocalServers().flowOn(Dispatchers.IO)
 
     /** Users the server shows on its login screen (often none: admins usually hide them). */
     suspend fun publicUsers(url: String): List<UserDto> = withContext(Dispatchers.IO) {
@@ -26,14 +48,26 @@ class ServerRepository(private val factory: JellyfinClientFactory) {
     }
 
     companion object {
+        private val SCHEME = Regex("^(https?)://", RegexOption.IGNORE_CASE)
+
+        fun hasScheme(input: String): Boolean = SCHEME.containsMatchIn(input)
+
+        /** Adds http:// when no scheme is typed, lower-cases a typed one, strips trailing slashes. */
         fun normalize(input: String): String {
             val trimmed = input.trim().trimEnd('/')
             require(trimmed.isNotEmpty()) { "Enter a server address" }
-            return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed
-            else "http://$trimmed"
+            val m = SCHEME.find(trimmed) ?: return "http://$trimmed"
+            return m.groupValues[1].lowercase() + "://" + trimmed.substring(m.range.last + 1)
         }
+
+        /** The reachable candidate with the best score (GREAT first), then the fastest. */
+        fun pickBest(candidates: Collection<Candidate>): Candidate? =
+            candidates.filter { it.info != null }.minWithOrNull(compareBy<Candidate>({ it.score.ordinal }, { it.responseMs }))
     }
 }
+
+class ServerNotFoundException(issue: String?) :
+    Exception(if (issue != null) "no Jellyfin server answered ($issue)" else "no Jellyfin server answered")
 
 class UnsupportedServerException(val version: String) :
     Exception("this server runs Jellyfin $version; Emberfin needs ${ServerVersions.MINIMUM} or newer")

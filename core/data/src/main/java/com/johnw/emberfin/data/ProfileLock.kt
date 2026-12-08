@@ -15,14 +15,62 @@ data class ProfileLock(
     val kids: Boolean = false,
     val pinHash: String? = null,
     val pinSalt: String? = null,
+    /** Wrong PINs in a row (see [PinGuard]). */
+    val failedAttempts: Int = 0,
+    /** Wall-clock ms until which the PIN pad refuses tries; 0 = not locked. */
+    val lockedUntil: Long = 0,
 ) {
     val hasPin: Boolean get() = pinHash != null && pinSalt != null
 
     fun checkPin(pin: String): Boolean = hasPin && Pin.hash(pin, pinSalt!!) == pinHash
 
     fun withPin(pin: String?): ProfileLock =
-        if (pin == null) copy(pinHash = null, pinSalt = null)
-        else Pin.newSalt().let { salt -> copy(pinHash = Pin.hash(pin, salt), pinSalt = salt) }
+        if (pin == null) copy(pinHash = null, pinSalt = null, failedAttempts = 0, lockedUntil = 0)
+        else Pin.newSalt().let { salt -> copy(pinHash = Pin.hash(pin, salt), pinSalt = salt, failedAttempts = 0, lockedUntil = 0) }
+}
+
+/**
+ * Slows down guessing a 4-digit PIN: after [FREE_TRIES] wrong PINs in a row the pad locks for
+ * 30 s, and every further wrong PIN doubles the wait, up to 5 minutes. A right PIN resets it.
+ */
+object PinGuard {
+    const val FREE_TRIES = 5
+    const val BASE_LOCK_MS = 30_000L
+    const val MAX_LOCK_MS = 5 * 60_000L
+
+    sealed interface Outcome {
+        /** The lock to save (the attempt counter changed). */
+        val lock: ProfileLock
+        data class Accepted(override val lock: ProfileLock) : Outcome
+        /** Wrong PIN; [waitMs] > 0 when this try started a lock-out. */
+        data class Wrong(override val lock: ProfileLock, val waitMs: Long) : Outcome
+        /** Still locked out: the PIN wasn't checked. */
+        data class Locked(override val lock: ProfileLock, val waitMs: Long) : Outcome
+    }
+
+    fun waitMs(lock: ProfileLock, now: Long): Long = (lock.lockedUntil - now).coerceAtLeast(0)
+
+    fun attempt(lock: ProfileLock, pin: String, now: Long): Outcome {
+        val wait = waitMs(lock, now)
+        if (wait > 0) return Outcome.Locked(lock, wait)
+        if (lock.checkPin(pin)) return Outcome.Accepted(lock.copy(failedAttempts = 0, lockedUntil = 0))
+        val failed = lock.failedAttempts + 1
+        val lockMs = lockMs(failed)
+        return Outcome.Wrong(lock.copy(failedAttempts = failed, lockedUntil = if (lockMs > 0) now + lockMs else 0), lockMs)
+    }
+
+    /** How long the pad locks after the [failed]-th wrong PIN in a row (0 = not yet). */
+    fun lockMs(failed: Int): Long {
+        if (failed < FREE_TRIES) return 0
+        val doublings = (failed - FREE_TRIES).coerceAtMost(10)
+        return (BASE_LOCK_MS shl doublings).coerceAtMost(MAX_LOCK_MS)
+    }
+
+    /** "30 s" / "4 min 10 s" for the PIN pad. */
+    fun describe(waitMs: Long): String {
+        val s = ((waitMs + 999) / 1000).coerceAtLeast(1)
+        return if (s < 60) "$s s" else if (s % 60 == 0L) "${s / 60} min" else "${s / 60} min ${s % 60} s"
+    }
 }
 
 /** PIN hashing. A 4-digit PIN is a convenience lock, not a password: this only keeps it out of plain sight. */

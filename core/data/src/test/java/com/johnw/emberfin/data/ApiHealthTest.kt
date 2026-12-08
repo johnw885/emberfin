@@ -40,3 +40,13 @@ class ApiHealthTest {
         assertFalse(IllegalStateException("bug").isUnreachable())
     }
 }
+
+class RejectionGateTest {
+    @Test fun `a check starts at most once a minute`() {
+        val gate = RejectionGate()
+        assertTrue(gate.tryStart(1_000))
+        assertFalse(gate.tryStart(1_500)) // the check's own 401 echo
+        assertFalse(gate.tryStart(60_999))
+        assertTrue(gate.tryStart(61_000))
+    }
+}

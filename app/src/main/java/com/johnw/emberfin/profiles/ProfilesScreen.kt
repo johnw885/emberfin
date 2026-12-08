@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,6 +37,7 @@ import androidx.tv.material3.Text
 import com.johnw.emberfin.data.Account
 import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.data.JellyfinClientFactory
+import com.johnw.emberfin.data.PinGuard
 import com.johnw.emberfin.data.ProfileLock
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
@@ -66,7 +68,21 @@ class ProfilesViewModel(private val sessions: SessionManager, private val client
 
     val locks: StateFlow<Map<String, ProfileLock>> = sessions.locks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    fun lock(account: Account): ProfileLock = locks.value[account.key] ?: ProfileLock()
+    /**
+     * Locks written from this screen but maybe not yet read back from the store, so PIN tries
+     * typed quickly in a row each see the previous one's counter.
+     */
+    private val written = mutableStateMapOf<String, ProfileLock>()
+
+    fun lock(account: Account): ProfileLock = written[account.key] ?: locks.value[account.key] ?: ProfileLock()
+
+    /** Checks a PIN through [PinGuard] and saves the new attempt counter. */
+    fun tryPin(account: Account, pin: String, now: Long = System.currentTimeMillis()): PinGuard.Outcome {
+        val before = lock(account)
+        val out = PinGuard.attempt(before, pin, now)
+        if (out.lock != before) setLock(account, out.lock)
+        return out
+    }
 
     fun avatar(account: Account): Art? =
         ImageUrls.user(clients.create(account.serverUrl), account.userId.toUUID(), account.imageTag)?.let { Art(it.url) }
@@ -74,6 +90,7 @@ class ProfilesViewModel(private val sessions: SessionManager, private val client
     suspend fun open(account: Account) = sessions.activate(account)
 
     fun setLock(account: Account, lock: ProfileLock) {
+        written[account.key] = lock
         viewModelScope.launch { sessions.setLock(account, lock) }
     }
 }
@@ -152,8 +169,13 @@ fun ProfilesScreen(onOpen: () -> Unit, onAdd: () -> Unit, vm: ProfilesViewModel 
     when (val p = prompt) {
         is Prompt.Unlock -> PinPad(
             title = "Enter the PIN for ${p.account.userName}",
+            lockedUntil = vm.lock(p.account).lockedUntil,
             onComplete = { pin ->
-                if (vm.lock(p.account).checkPin(pin)) { prompt = null; p.then(); null } else "Wrong PIN. Try again."
+                when (val out = vm.tryPin(p.account, pin)) {
+                    is PinGuard.Outcome.Accepted -> { prompt = null; p.then(); null }
+                    is PinGuard.Outcome.Locked -> null // The pad shows the wait.
+                    is PinGuard.Outcome.Wrong -> if (out.waitMs > 0) null else "Wrong PIN. Try again."
+                }
             },
             onDismiss = { prompt = null },
         )

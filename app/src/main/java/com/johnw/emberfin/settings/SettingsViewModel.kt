@@ -11,9 +11,11 @@ import com.johnw.emberfin.playback.PlaybackSettings
 import com.johnw.emberfin.playback.SegmentAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.extensions.systemApi
@@ -72,9 +74,11 @@ class SettingsViewModel(
     private val sessions: SessionManager,
     val session: ActiveSession,
 ) : ViewModel() {
-    val settings: StateFlow<AppSettings> = store.settings
-    val appVersion: String = BuildConfig.VERSION_NAME
     val account: Account = session.account
+    /** This TV's settings plus [account]'s own. */
+    val settings: StateFlow<AppSettings> = store.settings(account.key)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, store.snapshot(account.key))
+    val appVersion: String = BuildConfig.VERSION_NAME
 
     private val _server = MutableStateFlow(ServerLine(account.serverName, null, account.serverUrl))
     val server: StateFlow<ServerLine> = _server.asStateFlow()
@@ -87,7 +91,7 @@ class SettingsViewModel(
     }
 
     fun update(change: (AppSettings) -> AppSettings) {
-        viewModelScope.launch { store.update(change) }
+        viewModelScope.launch { store.update(account.key, change) }
     }
 
     /** Signs this profile out. Returns whether other profiles remain on the device. */

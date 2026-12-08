@@ -157,7 +157,9 @@ fun BillboardTrailer(
     val preview: PreviewPlayer = koinInject()
     val settingsStore: SettingsStore = koinInject()
     val sessions: SessionManager = koinInject()
-    val settings by settingsStore.settings.collectAsStateWithLifecycle()
+    val profileKey = sessions.current.collectAsStateWithLifecycle().value?.account?.key
+    val settingsFlow = remember(profileKey) { settingsStore.settings(profileKey) }
+    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = remember(profileKey) { settingsStore.snapshot(profileKey) })
     var resumed by remember { mutableStateOf(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed = true }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }

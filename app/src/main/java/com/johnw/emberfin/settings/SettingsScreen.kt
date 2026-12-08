@@ -102,7 +102,7 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                 SettingRow("Server: ${server.name}", value = detail, onClick = {})
             }
 
-            section("Playback")
+            section("This TV")
             item {
                 SettingRow("Maximum streaming quality", SettingsOptions.bitrateLabel(s.maxBitrate)) {
                     pick("Maximum streaming quality", SettingsOptions.bitrates, s.maxBitrate) { a, v -> a.copy(maxBitrate = v) }
@@ -118,6 +118,9 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     pick("Match the video's frame rate", SettingsOptions.frameRates, s.frameRateMode) { a, v -> a.copy(frameRateMode = v) }
                 }
             }
+
+            // Everything below is this profile's own (see AppSettings).
+            section("${vm.account.userName.ifBlank { "This profile" }}'s settings")
             item { SettingRow("Autoplay next episode", onOff(s.autoplayNext)) { vm.update { it.copy(autoplayNext = !it.autoplayNext) } } }
             item {
                 SettingRow("Ask \"Are you still watching?\"", onOff(s.stillWatching), hint = "After 3 episodes or 2 hours without pressing anything") {
@@ -135,19 +138,17 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                 }
             }
 
-            section("Subtitles")
             item {
-                SettingRow("Size", SettingsOptions.label(SettingsOptions.subtitleSizes, s.subtitleScale) { "${(it * 100).toInt()} %" }) {
+                SettingRow("Subtitle size", SettingsOptions.label(SettingsOptions.subtitleSizes, s.subtitleScale) { "${(it * 100).toInt()} %" }) {
                     pick("Subtitle size", SettingsOptions.subtitleSizes, s.subtitleScale) { a, v -> a.copy(subtitleScale = v) }
                 }
             }
             item {
-                SettingRow("Dark background behind text", onOff(s.subtitleBackground)) {
+                SettingRow("Dark background behind subtitles", onOff(s.subtitleBackground)) {
                     vm.update { it.copy(subtitleBackground = !it.subtitleBackground) }
                 }
             }
 
-            section("Interface")
             item {
                 SettingRow("Play trailers on the billboard", onOff(s.billboardTrailers), hint = "Muted, after a few seconds on a title") {
                     vm.update { it.copy(billboardTrailers = !it.billboardTrailers) }
