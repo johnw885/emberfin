@@ -99,20 +99,13 @@ class HomeViewModel(
 
     private suspend fun load(): Pair<List<BaseItemDto>, List<RowUi>> = coroutineScope {
         val s = session
-        val views = library.views(s)
+        // Rows that don't need the library list start first, so they don't wait for that round trip.
         val featured = async { optional(emptyList()) { library.featured(s, listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)) } }
         val sets = async { optional(emptyMap()) { library.collectionMembership(s) } }
         val christmas = async { christmasRow { sets.await() } }
         val resume = async { row(KEY_RESUME, "Continue Watching", RowStyle.Landscape) { library.resume(s) } }
         val nextUp = async { row(KEY_NEXT_UP, "Next Up", RowStyle.Landscape) { library.nextUp(s) } }
         val myList = async { row(KEY_MY_LIST, "My List", RowStyle.Poster) { library.favorites(s) } }
-        val latest = views.filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) || LibraryRepository.isHomeVideos(it) }
-            .map { v ->
-                async {
-                    val style = if (LibraryRepository.isHomeVideos(v)) RowStyle.Landscape else RowStyle.Poster
-                    row("latest/${v.id}", "New in ${v.name}", style) { library.latest(s, v.id) }
-                }
-            }
         val genres = async { genreRows { true } }
         // "Because you watched…": the server's movie recommendations, and titles like the series played last.
         val recs = async {
@@ -128,6 +121,14 @@ class HomeViewModel(
         }
         val collections = async { row(KEY_COLLECTIONS, "Collections", RowStyle.Poster) { library.collections(s) } }
         val playlists = async { row(KEY_PLAYLISTS, "Your Playlists", RowStyle.Poster) { library.playlists(s) } }
+        val latest = library.views(s)
+            .filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) || LibraryRepository.isHomeVideos(it) }
+            .map { v ->
+                async {
+                    val style = if (LibraryRepository.isHomeVideos(v)) RowStyle.Landscape else RowStyle.Poster
+                    row("latest/${v.id}", "New in ${v.name}", style) { library.latest(s, v.id) }
+                }
+            }
         // Discovery rows show a collection as one tile; Continue Watching, Next Up and My List
         // stay per title (they're about one specific film).
         val membership = sets.await()
@@ -155,13 +156,13 @@ class HomeViewModel(
      */
     private suspend fun loadKids(): Pair<List<BaseItemDto>, List<RowUi>> = coroutineScope {
         val s = session
-        val views = library.views(s).filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) }
         val featured = async { optional(emptyList()) { library.featured(s, listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)) } }
         val resume = async { row(KEY_RESUME, "Continue Watching", RowStyle.Landscape) { library.resume(s) } }
         val myList = async { row(KEY_MY_LIST, "My List", RowStyle.Poster) { library.favorites(s) } }
-        val latest = views.map { v -> async { row("latest/${v.id}", "New in ${v.name}", RowStyle.Poster) { library.latest(s, v.id) } } }
         val genres = async { genreRows { name -> KidsGenres.any { name.contains(it, ignoreCase = true) } } }
         val christmas = async { christmasRow { optional(emptyMap()) { library.collectionMembership(s) } } }
+        val views = library.views(s).filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) }
+        val latest = views.map { v -> async { row("latest/${v.id}", "New in ${v.name}", RowStyle.Poster) { library.latest(s, v.id) } } }
         val rows = listOfNotNull(resume.await(), myList.await(), christmas.await()) + latest.awaitAll().filterNotNull() + genres.await()
         featured.await() to rows
     }

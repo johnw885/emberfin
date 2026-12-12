@@ -391,7 +391,10 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 },
             )
         }
-        if (panel == null && post == null && prompt == null) SegmentPills(state, focused = focus == PlayerFocus.PILL, overlayVisible = overlayVisible)
+        // Not over the error panel: a next-up card there would sit frozen (the countdown runs on playback position).
+        if (panel == null && post == null && prompt == null && state.error == null) {
+            SegmentPills(state, focused = focus == PlayerFocus.PILL, overlayVisible = overlayVisible)
+        }
         panel?.let { EpisodesPanelView(it, episodesRow, episodeFocus) }
         post?.let { PostPlayView(it, postFocus) }
         prompt?.let { StillWatchingView(it, promptFocus) }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,7 +99,8 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
 
     // The page fades in once the title has loaded, instead of popping in.
     val shown by animateFloatAsState(if (title != null) 1f else 0f, androidx.compose.animation.core.tween(300), label = "details-in")
-    val scrolled = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 200
+    // derivedStateOf: the page recomposes when "scrolled" flips, not on every scroll frame.
+    val scrolled by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 200 } }
     val dim by animateFloatAsState(if (scrolled) 0.82f else 0f, label = "dim")
 
     Box(Modifier.fillMaxSize().background(Emberfin.colors.background).graphicsLayer { alpha = if (title == null) 1f else shown }) {
@@ -109,7 +111,8 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
         // A new collection or playlist has no art of its own: borrow its first item's.
         KenBurnsBackdrop(ItemFormat.backdrop(api, title) ?: state.children.firstOrNull()?.let { ItemFormat.backdrop(api, it) }, Modifier.fillMaxSize())
         HeroScrims(strength = 1f)
-        Box(Modifier.fillMaxSize().background(Emberfin.colors.background.copy(alpha = dim)))
+        // A full-screen layer costs GPU time on the Streamer even when transparent: only draw it when it dims.
+        if (dim > 0f) Box(Modifier.fillMaxSize().background(Emberfin.colors.background.copy(alpha = dim)))
 
         val scope = rememberCoroutineScope()
         // Sections snap to the top when focus enters them (see NoAutoScroll in BrowseLayout).

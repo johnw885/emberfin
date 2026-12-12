@@ -32,5 +32,25 @@ object FallbackPolicy {
 
     /** The tier to retry at, or null to give up and show the error. */
     fun onError(errorCode: Int, current: PlaybackTier): PlaybackTier? =
-        if (errorCode in FALLBACK_ERRORS) next(current) else null
+        if (qualifies(errorCode)) next(current) else null
+
+    /** A decoder, audio-output or container error: the kind a simpler stream can fix. */
+    fun qualifies(errorCode: Int): Boolean = errorCode in FALLBACK_ERRORS
+
+    /** Media3's IO error codes (2000–2999): the stream from the server failed, not this device's decoders. */
+    fun isIoError(errorCode: Int): Boolean = errorCode in 2000..2999
+
+    /** An error this close to the end counts as the end (see [isNearEnd]). */
+    const val NEAR_END_MS = 20_000L
+
+    /**
+     * True when an error at [positionMs] came in the last seconds of a [durationMs] stream (at most
+     * [NEAR_END_MS], and at most 5 % of a short one). A stream that breaks there (an HLS segment
+     * Media3 can't parse, a server that closes the file early) is better finished than shown as
+     * an error: the next episode or "More like this" follows as usual.
+     */
+    fun isNearEnd(positionMs: Long, durationMs: Long): Boolean {
+        if (durationMs <= 0 || positionMs <= 0) return false
+        return durationMs - positionMs <= minOf(NEAR_END_MS, durationMs / 20)
+    }
 }

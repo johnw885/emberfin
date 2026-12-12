@@ -74,12 +74,14 @@ class DetailsViewModel(
                 coroutineScope {
                     val similar = async { runCatching { library.similar(session, title.id) }.getOrDefault(emptyList()) }
                     val trailers = async { if ((title.localTrailerCount ?: 0) > 0) runCatching { library.localTrailers(session, title.id) }.getOrNull() else null }
-                    val seasons = if (isSeries) runCatching { library.seasons(session, title.id) }.getOrDefault(emptyList()) else emptyList()
+                    // Seasons and the series' next episode in parallel (they don't depend on each other).
+                    val seasonsLoad = async { if (isSeries) runCatching { library.seasons(session, title.id) }.getOrDefault(emptyList()) else emptyList() }
                     val target = when {
                         !isSeries -> title
                         opened.type == BaseItemKind.EPISODE && _state.value.playTarget == null -> opened
                         else -> runCatching { library.nextUp(session, limit = 1, seriesId = title.id).firstOrNull() }.getOrNull()
                     }
+                    val seasons = seasonsLoad.await()
                     val seasonIndex = target?.seasonId?.let { sid -> seasons.indexOfFirst { it.id == sid } }?.takeIf { it >= 0 }
                         ?: _state.value.seasonIndex.coerceAtMost((seasons.size - 1).coerceAtLeast(0))
                     _state.update {

@@ -43,6 +43,8 @@ abstract class BrowseViewModel(
 
     /** Full items (media streams for badges), fetched once per item the hero shows. */
     private val detailCache = mutableStateMapOf<String, BaseItemDto>()
+    /** [detailCache]'s keys, oldest first: full items are large, so only the last [DETAIL_CACHE_SIZE] stay. */
+    private val detailOrder = ArrayDeque<String>()
     private val pending = mutableSetOf<String>()
 
     /** Overrides for My List after a toggle, until the next refresh. */
@@ -53,7 +55,11 @@ abstract class BrowseViewModel(
         detailCache[key]?.let { return it }
         if (pending.add(key)) {
             viewModelScope.launch {
-                runCatching { library.item(session, item.id) }.onSuccess { detailCache[key] = it }
+                runCatching { library.item(session, item.id) }.onSuccess {
+                    detailCache[key] = it
+                    detailOrder.addLast(key)
+                    while (detailOrder.size > DETAIL_CACHE_SIZE) detailCache.remove(detailOrder.removeFirst())
+                }
                 pending.remove(key)
             }
         }
@@ -122,5 +128,10 @@ abstract class BrowseViewModel(
     } catch (e: Exception) {
         if (e.isUnreachable()) throw e
         default
+    }
+
+    private companion object {
+        /** Full items kept for the hero's badges (a few rows' worth of focus moves). */
+        const val DETAIL_CACHE_SIZE = 60
     }
 }

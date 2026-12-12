@@ -122,9 +122,16 @@ class EmberfinDream : DreamService() {
                     continue
                 }
             }
+            var shown = 0
             for (item in items) {
-                if (show(session, item)) delay(SLIDE_MS)
+                if (show(session, item)) {
+                    shown++
+                    delay(SLIDE_MS)
+                }
             }
+            // No art loaded at all (image errors, server busy): wait before asking again, or this
+            // loop would query the server nonstop while the TV sits idle.
+            if (shown == 0) delay(60_000)
             items = emptyList() // A fresh random set each round.
         }
     }

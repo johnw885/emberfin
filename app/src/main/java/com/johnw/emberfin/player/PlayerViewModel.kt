@@ -123,6 +123,26 @@ data class PlayerUiState(
     val remotePing: Int = 0,
 )
 
+/** The error panel's text for a player error that won't be retried. Pure, so it's unit-tested. */
+object PlayerErrorText {
+    private val NETWORK_ERRORS = setOf(
+        Media3Error.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, Media3Error.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    )
+
+    /**
+     * [fallbackExhausted]: a decoder/container error that even the server's transcode didn't fix.
+     * Only then does it say the title won't play here; stream and network errors say so instead.
+     * The panel itself adds "OK to try again".
+     */
+    fun of(errorCode: Int, codeName: String, httpStatus: Int?, serverUnreachable: Boolean, fallbackExhausted: Boolean): String = when {
+        httpStatus != null -> "The server couldn't stream this file (HTTP $httpStatus). The file may be damaged or incomplete."
+        serverUnreachable || errorCode in NETWORK_ERRORS -> "Lost the connection to the server."
+        FallbackPolicy.isIoError(errorCode) -> "The stream from the server stopped ($codeName)."
+        fallbackExhausted -> "This title won't play on this device, even in compatibility mode ($codeName)."
+        else -> "Playback stopped unexpectedly ($codeName)."
+    }
+}
+
 /** Owns one [PlaybackController] for the life of the player screen and plays items through it. */
 class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs) : ViewModel(), PlaybackController.Listener {
     private val session = app.sessions.require()
@@ -233,7 +253,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Can't play $itemId", e)
-                _state.update { it.copy(loading = false, error = errorMessage(e)) }
+                _state.update { it.copy(loading = false, error = errorMessage(e), segment = SegmentUi.None) }
             }
         }
     }
@@ -565,7 +585,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(error = errorMessage(e)) }
+                _state.update { it.copy(error = errorMessage(e), segment = SegmentUi.None) }
             } finally {
                 fallbackInProgress = false
             }
@@ -575,15 +595,25 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     override fun onFatalError(error: Media3Error, plan: StreamPlan, positionMs: Long) {
         Log.w(TAG, "Player error ${error.errorCodeName} at ${plan.tier}", error)
         if (!streamIsCurrent(plan)) return
+        // Broke in its last seconds (seen: Media3's fMP4 extractor on an HLS stream's final segment):
+        // finish it as if it ended, so the next episode or "More like this" follows.
+        val durationMs = controller.player.duration.takeIf { it > 0 } ?: ((plan.runTimeTicks ?: 0L) / 10_000)
+        if (FallbackPolicy.isNearEnd(positionMs, durationMs)) {
+            Log.w(TAG, "Error ${positionMs}ms into ${durationMs}ms: treated as the end")
+            controller.treatErrorAsEnd()
+            onEnded()
+            return
+        }
         val next = FallbackPolicy.onError(error.errorCode, plan.tier)
         if (next == null || fallbackInProgress) {
-            val status = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
-            val text = when {
-                status != null -> "The server couldn't stream this file (HTTP $status). The file may be damaged or incomplete."
-                error.errorCode in NETWORK_ERRORS -> "Lost the connection to the server."
-                else -> "This title won't play on this device, even in compatibility mode (${error.errorCodeName})."
-            }
-            _state.update { it.copy(error = text) }
+            val text = PlayerErrorText.of(
+                errorCode = error.errorCode,
+                codeName = error.errorCodeName,
+                httpStatus = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode,
+                serverUnreachable = app.health.unreachable.value,
+                fallbackExhausted = FallbackPolicy.qualifies(error.errorCode),
+            )
+            _state.update { it.copy(error = text, segment = SegmentUi.None) }
             return
         }
         fallbackInProgress = true
@@ -618,9 +648,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         private const val REMOTE_SKIP_MS = 10_000L
         /** Previous within this much of the start goes to the previous item; later, it restarts this one. */
         private const val PREVIOUS_WINDOW_MS = 10_000L
-        private val NETWORK_ERRORS = setOf(
-            Media3Error.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, Media3Error.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-        )
 
         /** Debug builds: ask "still watching?" sooner (MainActivity's debug intent sets these). */
         @Volatile var debugStillWatchingEpisodes: Int? = null
