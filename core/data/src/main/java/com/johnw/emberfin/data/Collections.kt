@@ -55,3 +55,42 @@ object ChristmasSeason {
         else -> false
     }
 }
+
+/**
+ * A seasonal Home row: when it shows (the TV's local date), what goes in it, and its title.
+ * Titles match a tag (TMDB keywords arrive as tags) and/or a genre, case-insensitively on the server.
+ */
+data class Season(
+    /** Row key, also the row cache's key. */
+    val key: String,
+    val title: String,
+    val tag: String,
+    val genre: String,
+    /** false: tagged titles and the genre together. true: the genre only when nothing has the tag. */
+    val genreOnlyAsFallback: Boolean,
+    /** Whether the row also shows on kids profiles. */
+    val forKids: Boolean,
+    val minCollectionMembers: Int,
+    val isOn: (LocalDate) -> Boolean,
+) {
+    /** The row's titles from the tag and genre queries, without duplicates. */
+    fun <T> combine(byTag: List<T>, byGenre: List<T>, id: (T) -> Any): List<T> =
+        if (genreOnlyAsFallback) byTag.ifEmpty { byGenre }.distinctBy(id) else (byTag + byGenre).distinctBy(id)
+}
+
+/** The seasonal rows. Christmas as it always was, plus Halloween through October (never for kids). */
+object Seasons {
+    val CHRISTMAS = Season(
+        key = "christmas", title = ChristmasSeason.TITLE, tag = ChristmasSeason.TAG, genre = ChristmasSeason.GENRE,
+        genreOnlyAsFallback = false, forKids = true, minCollectionMembers = ChristmasSeason.MIN_COLLECTION_MEMBERS,
+        isOn = ChristmasSeason::isOn,
+    )
+    val HALLOWEEN = Season(
+        key = "halloween", title = "Halloween Movies", tag = "halloween", genre = "Horror",
+        genreOnlyAsFallback = true, forKids = false, minCollectionMembers = 2,
+        isOn = { it.month == Month.OCTOBER },
+    )
+    val ALL = listOf(CHRISTMAS, HALLOWEEN)
+
+    fun active(date: LocalDate, kids: Boolean): List<Season> = ALL.filter { it.isOn(date) && (it.forKids || !kids) }
+}
