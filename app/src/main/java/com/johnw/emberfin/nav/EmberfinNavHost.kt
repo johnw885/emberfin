@@ -63,7 +63,11 @@ class AppNavigator(private val nav: NavHostController, private val preview: Prev
 }
 
 @Composable
-fun EmberfinNavHost(nav: NavHostController, debugPlay: Flow<PlayerRoute>) {
+fun EmberfinNavHost(
+    nav: NavHostController,
+    debugPlay: Flow<PlayerRoute>,
+    deepLinks: Flow<com.johnw.emberfin.search.DeepLink> = kotlinx.coroutines.flow.emptyFlow(),
+) {
     val sessions: SessionManager = koinInject()
     val preview: PreviewPlayer = koinInject()
     val app = androidx.compose.runtime.remember(nav) { AppNavigator(nav, preview) }
@@ -112,6 +116,20 @@ fun EmberfinNavHost(nav: NavHostController, debugPlay: Flow<PlayerRoute>) {
             preview.release()
             val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
             nav.navigate(route) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
+        }
+    }
+
+    // Google TV search: open the title's page or the search screen, once a profile is active
+    // (after the picker, when there are several profiles).
+    LaunchedEffect(Unit) {
+        deepLinks.collect { link ->
+            sessions.current.first { it != null }
+            kotlinx.coroutines.delay(400) // let the start screen hand over to Main first
+            preview.release()
+            when (link) {
+                is com.johnw.emberfin.search.DeepLink.Details -> nav.navigate(DetailsRoute(link.itemId))
+                is com.johnw.emberfin.search.DeepLink.Search -> nav.navigate(VoiceSearchRoute(link.query))
+            }
         }
     }
 
@@ -165,6 +183,7 @@ fun EmberfinNavHost(nav: NavHostController, debugPlay: Flow<PlayerRoute>) {
             )
         }
         composable<SearchRoute> { SearchScreen(app) }
+        composable<VoiceSearchRoute> { entry -> SearchScreen(app, initialQuery = entry.toRoute<VoiceSearchRoute>().query) }
         composable<SettingsRoute> { SettingsScreen(app) }
         composable<LicensesRoute> { LicensesScreen(app) }
     }

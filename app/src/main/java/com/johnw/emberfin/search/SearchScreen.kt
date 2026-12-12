@@ -69,8 +69,10 @@ import org.koin.compose.viewmodel.koinViewModel
  * recognizer), results on the right. Typing on a real or adb keyboard works too.
  */
 @Composable
-fun SearchScreen(nav: AppNavigator, vm: SearchViewModel = koinViewModel()) {
+fun SearchScreen(nav: AppNavigator, initialQuery: String? = null, vm: SearchViewModel = koinViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    // Opened by Google TV with a query: search for it once (not again after coming back from Details).
+    LaunchedEffect(initialQuery) { if (initialQuery != null && state.query.isEmpty()) vm.setQuery(initialQuery.lowercase()) }
     val context = LocalContext.current
     BackHandler { nav.back() }
 
