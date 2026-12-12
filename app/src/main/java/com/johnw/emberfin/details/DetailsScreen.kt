@@ -52,6 +52,9 @@ import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.nav.AppNavigator
 import com.johnw.emberfin.playback.AudioTrackPolicy
 import com.johnw.emberfin.player.PlayerArgs
+import com.johnw.emberfin.ui.EndsAt
+import com.johnw.emberfin.ui.is24HourClock
+import com.johnw.emberfin.ui.rememberMinuteClock
 import com.johnw.emberfin.data.Thumbs
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
@@ -290,6 +293,12 @@ private fun Header(
             )
             RateButton(state.thumbs, vm::setThumbs, track("rate"))
             if (ItemFormat.canMarkPlayed(title)) WatchedButton(title, state.played, vm::setPlayed, track("watched"))
+        }
+        // "Ends at 10:42 PM" under Play/Resume, from what's left to watch.
+        target?.let { EndsAt.remainingMs(it, resume = (it.userData?.playbackPositionTicks ?: 0) > 0 && ItemFormat.progress(it) != null) }?.let { left ->
+            val now by rememberMinuteClock()
+            Spacer(Modifier.height(8.dp))
+            Text(EndsAt.label(now, left, is24HourClock()), style = EmberfinType.meta, color = Emberfin.colors.muted)
         }
     }
 }

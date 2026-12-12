@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +38,9 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import com.johnw.emberfin.playback.SegmentUi
 import com.johnw.emberfin.ui.EmberfinColors
+import com.johnw.emberfin.ui.EndsAt
+import com.johnw.emberfin.ui.is24HourClock
+import com.johnw.emberfin.ui.rememberMinuteClock
 import org.jellyfin.sdk.model.api.MediaSegmentType
 
 private val Scrim = Color(0xCC000000)
@@ -87,8 +91,20 @@ fun BoxScope.PlayerOverlay(
             if (state.nextTitle != null) OverlayButton("Next Episode", focus == PlayerFocus.NEXT_EPISODE)
             Spacer(Modifier.weight(1f))
             Text(state.methodLabel, color = EmberfinColors.Muted, fontSize = 14.sp)
+            EndsAtLabel(durationMs, positionMs)
         }
     }
+}
+
+/** "Ends at 10:42 PM", under the remaining time; follows the scrub target and stays current while paused. */
+@Composable
+private fun EndsAtLabel(durationMs: Long, positionMs: Long) {
+    if (durationMs <= 0) return
+    val now by rememberMinuteClock()
+    Text(
+        EndsAt.label(now, durationMs - positionMs, is24HourClock()),
+        color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(start = 24.dp),
+    )
 }
 
 @Composable
