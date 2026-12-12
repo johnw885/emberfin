@@ -22,6 +22,8 @@ android {
 
 ksp {
     arg("room.generateKotlin", "true")
+    // Each schema version is exported here and committed, so later versions can have tested migrations.
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {

@@ -71,9 +71,10 @@ interface SeriesTracksDao {
 /**
  * Emberfin's local database: version 1 held the row cache, version 2 (Session 5b) adds
  * per-series audio/subtitle choices. Version 1 had only the cache, so its upgrade can simply
- * rebuild; later versions need real migrations, since the track choices are the user's.
+ * rebuild; later versions need real migrations, since the track choices are the user's. The
+ * schema of every version is exported to `core/data/schemas` (committed) for those migrations.
  */
-@Database(entities = [ScreenCacheEntity::class, SeriesTracksEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ScreenCacheEntity::class, SeriesTracksEntity::class], version = 2, exportSchema = true)
 abstract class EmberfinDatabase : RoomDatabase() {
     abstract fun screenCache(): ScreenCacheDao
     abstract fun seriesTracks(): SeriesTracksDao
