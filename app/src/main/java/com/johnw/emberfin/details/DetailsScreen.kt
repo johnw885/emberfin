@@ -95,6 +95,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
     // Back from the player (progress, Next Up), or the title changed on another client.
     com.johnw.emberfin.browse.RefreshOnUserData(vm.loaded, vm::load)
     LaunchedEffect(title != null) { if (title != null) runCatching { restore.requestFocus() } }
+    ThemeMusicEffect(title, vm.session)
 
     fun Modifier.track(key: String): Modifier =
         this.then(if (key == vm.focusKey) Modifier.focusRequester(restore) else Modifier)
