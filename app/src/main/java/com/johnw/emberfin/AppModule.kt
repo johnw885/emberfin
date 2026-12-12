@@ -40,7 +40,8 @@ fun appModule(app: EmberfinApp) = module {
     single { ApiHealth() }
     single { SessionStore(get()) }
     single { AccountStore(get()) }
-    single { SettingsStore(get()) }
+    // Created at start, so the settings file is read in the background straight away.
+    single(createdAtStart = true) { SettingsStore(get(), get()) }
     single { JellyfinClientFactory(get(), get(), BuildConfig.VERSION_NAME, get()) }
     single { ServerRepository(get()) }
     single { AuthRepository(get()) }
