@@ -2,7 +2,7 @@ package com.johnw.emberfin.watchnext
 
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
-import java.time.ZoneOffset
+import java.time.ZoneId
 
 /** One tile in Google TV's "Continue watching" row. */
 data class WatchNextEntry(
@@ -40,20 +40,24 @@ object WatchNextPlanner {
      * Continue Watching first (most recently played first), then Next Up for series that aren't
      * already there, at most [limit] in all.
      */
-    fun entries(resume: List<BaseItemDto>, nextUp: List<BaseItemDto>, nowMs: Long, image: (BaseItemDto) -> String?, limit: Int = LIMIT): List<WatchNextEntry> {
+    /** [zone]: the SDK hands dates over as local date-times in the device's zone. */
+    fun entries(
+        resume: List<BaseItemDto>, nextUp: List<BaseItemDto>, nowMs: Long, image: (BaseItemDto) -> String?,
+        limit: Int = LIMIT, zone: ZoneId = ZoneId.systemDefault(),
+    ): List<WatchNextEntry> {
         val continuing = resume.filter { it.type in Playable && (it.userData?.playbackPositionTicks ?: 0) > 0 && it.userData?.played != true }
         val seriesThere = continuing.mapNotNull { it.seriesId }.toSet()
         val ids = continuing.map { it.id }.toSet()
         val next = nextUp.filter { it.type == BaseItemKind.EPISODE && it.id !in ids && it.seriesId !in seriesThere && it.userData?.played != true }
-        val out = continuing.map { entry(it, continuing = true, engagedMs = played(it) ?: nowMs, image = image) } +
+        val out = continuing.map { entry(it, continuing = true, engagedMs = played(it, zone) ?: nowMs, image = image) } +
             next.mapIndexed { i, it ->
                 // Next Up has no "last played" of its own: keep the server's order, behind recent plays.
-                entry(it, continuing = false, engagedMs = played(it) ?: (nowMs - NEXT_UP_AGE_MS - i * 1_000L), image = image)
+                entry(it, continuing = false, engagedMs = played(it, zone) ?: (nowMs - NEXT_UP_AGE_MS - i * 1_000L), image = image)
             }
         return out.distinctBy { it.itemId }.take(limit)
     }
 
-    private fun played(item: BaseItemDto): Long? = item.userData?.lastPlayedDate?.toInstant(ZoneOffset.UTC)?.toEpochMilli()
+    private fun played(item: BaseItemDto, zone: ZoneId): Long? = item.userData?.lastPlayedDate?.atZone(zone)?.toInstant()?.toEpochMilli()
 
     private fun entry(item: BaseItemDto, continuing: Boolean, engagedMs: Long, image: (BaseItemDto) -> String?): WatchNextEntry {
         val episode = item.type == BaseItemKind.EPISODE

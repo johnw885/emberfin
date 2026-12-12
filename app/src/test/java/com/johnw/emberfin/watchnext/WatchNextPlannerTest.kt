@@ -29,7 +29,7 @@ class WatchNextPlannerTest {
         val e = WatchNextPlanner.entries(
             resume = listOf(movie(1), episode(2, series = 7, pos = 1_000_000_000L)),
             nextUp = listOf(episode(3, series = 7), episode(4, series = 8)),
-            nowMs = now, image = { "img" },
+            nowMs = now, image = { "img" }, zone = java.time.ZoneId.of("America/New_York"),
         )
         // Series 7 is already in Continue Watching, so its Next Up episode stays out.
         assertEquals(listOf(hex(1), hex(2), hex(4)), e.map { it.itemId })
@@ -39,7 +39,8 @@ class WatchNextPlannerTest {
         assertEquals("Ep 2", e[1].episodeTitle)
         assertEquals(5, e[1].episode)
         assertNull(e[2].positionMs)
-        assertEquals(LocalDateTime.of(2026, 12, 1, 20, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli(), e[0].engagedMs)
+        // The SDK's 20:00 is New York time: 01:00 UTC the next day.
+        assertEquals(java.time.Instant.parse("2026-12-02T01:00:00Z").toEpochMilli(), e[0].engagedMs)
         assertEquals(true, e[2].engagedMs < now)
     }
 
