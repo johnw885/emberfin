@@ -48,8 +48,9 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="emberfin" android:host="item" />
-                <data android:scheme="emberfin" android:host="play" />
+                <data android:scheme="emberfin" />
+                <data android:host="item" />
+                <data android:host="play" />
             </intent-filter>
             <meta-data
                 android:name="android.app.searchable"
