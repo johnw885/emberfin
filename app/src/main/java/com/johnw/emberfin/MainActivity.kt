@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.rememberNavController
 import com.johnw.emberfin.nav.PlayerRoute
@@ -30,9 +32,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleDebugIntent(intent)
         setContent {
+            // Settings load in the background at app start; screens read them from memory.
+            val settingsReady by settings.ready.collectAsState(initial = false)
             EmberfinTheme {
                 Box(Modifier.fillMaxSize().background(EmberfinColors.Background)) {
-                    EmberfinNavHost(rememberNavController(), debugPlay.receiveAsFlow())
+                    if (settingsReady) EmberfinNavHost(rememberNavController(), debugPlay.receiveAsFlow())
                     com.johnw.emberfin.remote.RemoteMessageBanner(remote)
                 }
             }

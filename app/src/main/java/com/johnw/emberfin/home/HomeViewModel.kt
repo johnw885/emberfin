@@ -52,7 +52,7 @@ class HomeViewModel(
     val state: StateFlow<HomeState> = _state.asStateFlow()
     /** Kids mode (read on every refresh, so turning it on or off in Settings applies on return). */
     private var kids = false
-    private val cacheKey get() = "home/${session.account.key}" + if (kids) "/kids" else ""
+    private val cacheKey get() = com.johnw.emberfin.data.ScreenCacheKeys.home(session.account.key, kids)
 
     init {
         viewModelScope.launch {

@@ -96,7 +96,7 @@ class LibraryTabViewModel(
     private val _state = MutableStateFlow(LibraryTabState(title = tab.label))
     val state: StateFlow<LibraryTabState> = _state.asStateFlow()
     private val kinds = if (tab == Tab.Shows) LibraryRepository.ShowKinds else LibraryRepository.MovieKinds
-    private val cacheKey = "tab/${tab.name}/${session.account.key}"
+    private val cacheKey = com.johnw.emberfin.data.ScreenCacheKeys.tab(tab.name, session.account.key)
     private var pageJob: Job? = null
 
     init {

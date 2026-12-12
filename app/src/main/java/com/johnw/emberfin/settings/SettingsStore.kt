@@ -14,11 +14,15 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.johnw.emberfin.playback.FrameRateMode
 import com.johnw.emberfin.playback.PlaybackSettings
 import com.johnw.emberfin.playback.SegmentAction
+import android.util.Log
+import androidx.datastore.preferences.core.emptyPreferences
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.stateIn
 import org.jellyfin.sdk.model.api.MediaSegmentType
 
 /**
@@ -137,15 +141,26 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
  * Settings on disk, as one profile sees them (profile key = [com.johnw.emberfin.data.Account.key];
  * null = the shared values only, e.g. for adb debug intents that change TV-wide fields). Screens
  * observe [settings]; the player takes a [snapshot] when it opens.
+ *
+ * The file is read once, off the main thread, as soon as the app starts ([scope]), and kept in
+ * memory: [snapshot] never touches the disk. MainActivity shows nothing until [ready], a few
+ * milliseconds on a cold start, so every screen finds the settings loaded.
  */
-class SettingsStore(context: Context) {
+class SettingsStore(context: Context, scope: CoroutineScope) {
     private val store = context.applicationContext.settingsDataStore
+    private val current: StateFlow<Preferences?> = store.data.stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** True once the settings are in memory. */
+    val ready: Flow<Boolean> = current.map { it != null }.distinctUntilChanged()
 
     fun settings(profileKey: String?): Flow<AppSettings> =
         store.data.map { AppSettings.read(it, profileKey) }.distinctUntilChanged()
 
-    /** The current settings, read from disk if they haven't loaded yet (DataStore caches after the first read). */
-    fun snapshot(profileKey: String?): AppSettings = runBlocking { AppSettings.read(store.data.first(), profileKey) }
+    /** The current settings, from memory (never blocks: defaults if they somehow haven't loaded yet). */
+    fun snapshot(profileKey: String?): AppSettings {
+        val p = current.value ?: emptyPreferences().also { Log.w("SettingsStore", "Settings read before they loaded; using defaults") }
+        return AppSettings.read(p, profileKey)
+    }
 
     suspend fun update(profileKey: String?, change: (AppSettings) -> AppSettings) {
         store.edit { p -> AppSettings.write(p, change(AppSettings.read(p, profileKey)), profileKey) }

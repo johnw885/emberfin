@@ -69,5 +69,5 @@ fun ChoiceDialog(
             }
         }
     }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) { try { first.requestFocus() } catch (_: IllegalStateException) { } }
 }

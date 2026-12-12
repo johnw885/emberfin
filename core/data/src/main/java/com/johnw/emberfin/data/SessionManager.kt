@@ -30,6 +30,8 @@ class SessionManager(
     private val legacy: SessionStore,
     private val health: ApiHealth,
     scope: CoroutineScope,
+    /** A removed or expired profile's cached screens are deleted from here. */
+    private val rowCache: RowCache? = null,
 ) {
     private val _current = MutableStateFlow<ActiveSession?>(null)
     val current: StateFlow<ActiveSession?> = _current.asStateFlow()
@@ -71,12 +73,14 @@ class SessionManager(
     /** The server rejected [account]'s token: forget the token (the profile must sign in again). */
     private suspend fun expire(account: Account) {
         store.remove(account.key)
+        forgetCache(account)
         _current.value = null
         health.setActiveServer(null)
         _expired.tryEmit(account)
     }
 
     /** The app has shown the "sign in again" screen for the last expired profile. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun clearExpired() = _expired.resetReplayCache()
 
     val accounts: Flow<List<Account>> = store.accounts
@@ -135,10 +139,15 @@ class SessionManager(
             runCatching { factory.create(account.serverUrl, account.accessToken).sessionApi.reportSessionEnded() }
         }
         store.remove(account.key)
+        forgetCache(account)
         if (_current.value?.account?.key == account.key) {
             _current.value = null
             health.setActiveServer(null)
         }
+    }
+
+    private suspend fun forgetCache(account: Account) {
+        rowCache?.let { cache -> runCatching { cache.clearProfile(account.key) }.onFailure { if (it is CancellationException) throw it } }
     }
 
     suspend fun rememberServer(url: String) = store.setLastServer(url)

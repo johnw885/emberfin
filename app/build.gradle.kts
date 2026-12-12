@@ -24,7 +24,10 @@ val appVersionCode: Int = (findProperty("appVersionCode") as String?)?.toInt() ?
 
 android {
     namespace = "com.johnw.emberfin"
-    compileSdk = 37
+    // 37.1: Compose 1.13 (BOM 2026.12) needs at least this API level.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.johnw.emberfin"
