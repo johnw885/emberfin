@@ -52,6 +52,7 @@ fun appModule(app: EmberfinApp) = module {
     single { PreviewPlayer(get()) }
     single { SeriesTracks(get<EmberfinDatabase>().seriesTracks()) }
     single { RemoteControl(get(), get(), get()) }
+    single(createdAtStart = true) { com.johnw.emberfin.watchnext.WatchNext(get(), get(), get(), get(), get()) }
 
     viewModel { ProfilesViewModel(get(), get()) }
     viewModel { AddProfileViewModel(get(), get(), get()) }

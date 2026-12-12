@@ -54,6 +54,7 @@ class HomeViewModel(
     /** Kids mode (read on every refresh, so turning it on or off in Settings applies on return). */
     private var kids = false
     private val cacheKey get() = "home/${session.account.key}" + if (kids) "/kids" else ""
+    private val watchNext: com.johnw.emberfin.watchnext.WatchNext by org.koin.java.KoinJavaComponent.inject(com.johnw.emberfin.watchnext.WatchNext::class.java)
 
     init {
         viewModelScope.launch {
@@ -76,6 +77,8 @@ class HomeViewModel(
         kids = sessions.lock(session.account).first().kids
         if (kids != wasKids) _state.value = HomeState()
         val (featured, rows) = if (kids) loadKids() else load()
+        // Google TV's "Continue watching" row follows Home's (kids Home has no Next Up row).
+        watchNext.publish(session, rows.firstOrNull { it.key == KEY_RESUME }?.items.orEmpty(), rows.firstOrNull { it.key == KEY_NEXT_UP }?.items.orEmpty())
         val pick = Billboard.pick(_state.value.billboard, featured)
         _state.value = HomeState(billboard = pick.show, rows = rows, loading = false)
         cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })

@@ -16,6 +16,10 @@ class VoiceSearchTest {
             DeepLinks.parse("android.intent.action.VIEW", "emberfin://item/01234567-89ab-cdef-0123-456789abcdef", null))
     }
 
+    @Test fun playLinkResumes() {
+        assertEquals(DeepLink.Play(id), DeepLinks.parse("android.intent.action.VIEW", DeepLinks.playUri(id), null))
+    }
+
     @Test fun badLinksAreIgnored() {
         assertNull(DeepLinks.parse("android.intent.action.VIEW", "emberfin://item/../settings", null))
         assertNull(DeepLinks.parse("android.intent.action.VIEW", "https://example.com/item/$id", null))

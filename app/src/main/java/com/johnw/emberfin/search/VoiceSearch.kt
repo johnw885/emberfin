@@ -9,17 +9,21 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 sealed interface DeepLink {
     data class Details(val itemId: String) : DeepLink
     data class Search(val query: String) : DeepLink
+    /** Resume playback (Google TV's "Continue watching" row). */
+    data class Play(val itemId: String) : DeepLink
 }
 
 /** Reads Google TV's search intents. Pure (strings in), so it's unit-tested. */
 object DeepLinks {
     const val SCHEME = "emberfin"
     const val ITEM_HOST = "item"
+    const val PLAY_HOST = "play"
     /** Assistant's "search for X on <app>"; just an action string, no Play Services library. */
     const val ASSISTANT_SEARCH = "com.google.android.gms.actions.SEARCH_ACTION"
     private val ItemId = Regex("^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 
     fun itemUri(itemId: String) = "$SCHEME://$ITEM_HOST/$itemId"
+    fun playUri(itemId: String) = "$SCHEME://$PLAY_HOST/$itemId"
 
     fun parse(action: String?, data: String?, query: String?): DeepLink? = when (action) {
         "android.intent.action.VIEW" -> data?.let(::parseItem)
@@ -28,10 +32,10 @@ object DeepLinks {
     }
 
     private fun parseItem(data: String): DeepLink? {
-        val prefix = "$SCHEME://$ITEM_HOST/"
-        if (!data.startsWith(prefix, ignoreCase = true)) return null
-        val id = data.substring(prefix.length).substringBefore('?').trimEnd('/')
-        return if (ItemId.matches(id)) DeepLink.Details(id) else null
+        val host = listOf(ITEM_HOST, PLAY_HOST).firstOrNull { data.startsWith("$SCHEME://$it/", ignoreCase = true) } ?: return null
+        val id = data.substring("$SCHEME://$host/".length).substringBefore('?').trimEnd('/')
+        if (!ItemId.matches(id)) return null
+        return if (host == PLAY_HOST) DeepLink.Play(id) else DeepLink.Details(id)
     }
 }
 

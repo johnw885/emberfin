@@ -1,0 +1,122 @@
+package com.johnw.emberfin.watchnext
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.tvprovider.media.tv.TvContractCompat
+import androidx.tvprovider.media.tv.WatchNextProgram
+import com.johnw.emberfin.data.ActiveSession
+import com.johnw.emberfin.data.ImageUrls
+import com.johnw.emberfin.data.LibraryRepository
+import com.johnw.emberfin.data.SessionManager
+import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.search.DeepLinks
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.jellyfin.sdk.model.api.BaseItemDto
+
+/**
+ * Google TV's home "Continue watching" row (the TV provider's Watch Next programs, androidx.tvprovider,
+ * no Play Services): the active profile's Continue Watching and Next Up. Published when Home
+ * refreshes and after the player's stop report (the counter in [UserDataVersion]); cleared when no
+ * profile is active. Finished titles and other profiles' titles are removed. A tile opens
+ * `emberfin://play/<id>`, which resumes it.
+ */
+@OptIn(FlowPreview::class)
+class WatchNext(
+    private val context: Context,
+    private val sessions: SessionManager,
+    private val library: LibraryRepository,
+    versions: UserDataVersion,
+    private val scope: CoroutineScope,
+) {
+    private val lock = Mutex()
+
+    init {
+        scope.launch { sessions.current.collect { if (it == null) publishSafely(emptyList()) } }
+        scope.launch { versions.version.drop(1).debounce(REFRESH_DELAY_MS).collect { refresh() } }
+    }
+
+    /** Home loaded these rows: publish them (no extra server calls). */
+    fun publish(session: ActiveSession, resume: List<BaseItemDto>, nextUp: List<BaseItemDto>) {
+        scope.launch {
+            if (sessions.current.value?.account?.key != session.account.key) return@launch
+            publishSafely(WatchNextPlanner.entries(resume, nextUp, System.currentTimeMillis(), { image(session, it) }))
+        }
+    }
+
+    /** Reads the active profile's rows from the server and publishes them. */
+    private suspend fun refresh() {
+        val session = sessions.current.value ?: return
+        val entries = runCatching {
+            val resume = library.resume(session)
+            val nextUp = library.nextUp(session)
+            WatchNextPlanner.entries(resume, nextUp, System.currentTimeMillis(), { image(session, it) })
+        }.onFailure { Log.w(TAG, "Couldn't load the rows", it) }.getOrNull() ?: return
+        if (sessions.current.value?.account?.key != session.account.key) return
+        publishSafely(entries)
+    }
+
+    private fun image(session: ActiveSession, item: BaseItemDto): String? =
+        (ImageUrls.landscape(session.api, item) ?: ImageUrls.backdrop(session.api, item))?.url
+
+    private suspend fun publishSafely(entries: List<WatchNextEntry>) = lock.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching { apply(entries) }.onFailure { Log.w(TAG, "Watch Next update failed", it) }
+        }
+    }
+
+    @SuppressLint("RestrictedApi") // WatchNextProgram.fromCursor / PROJECTION are the library's documented way to read rows back.
+    private fun apply(entries: List<WatchNextEntry>) {
+        val resolver = context.contentResolver
+        val published = resolver.query(TvContractCompat.WatchNextPrograms.CONTENT_URI, WatchNextProgram.PROJECTION, null, null, null)?.use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val p = WatchNextProgram.fromCursor(c)
+                    add(PublishedProgram(p.id, p.internalProviderId, p.isBrowsable))
+                }
+            }
+        } ?: emptyList()
+        val diff = WatchNextPlanner.diff(published, entries)
+        diff.deletes.forEach { resolver.delete(TvContractCompat.buildWatchNextProgramUri(it), null, null) }
+        diff.updates.forEach { (id, e) -> resolver.update(TvContractCompat.buildWatchNextProgramUri(id), program(e).toContentValues(), null, null) }
+        diff.inserts.forEach { resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, program(it).toContentValues()) }
+        Log.i(TAG, "Watch Next: ${entries.size} tiles (+${diff.inserts.size} ~${diff.updates.size} -${diff.deletes.size})")
+    }
+
+    // The public builder's setters come from a base class lint sees as library-internal (a known tvprovider false positive).
+    @SuppressLint("RestrictedApi")
+    private fun program(e: WatchNextEntry): WatchNextProgram {
+        val b = WatchNextProgram.Builder()
+            .setType(if (e.isEpisode) TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE else TvContractCompat.WatchNextPrograms.TYPE_MOVIE)
+            .setWatchNextType(
+                if (e.continuing) TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE else TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
+            )
+            .setLastEngagementTimeUtcMillis(e.engagedMs)
+            .setTitle(e.title)
+            .setInternalProviderId(e.itemId)
+            .setIntentUri(Uri.parse(DeepLinks.playUri(e.itemId)))
+            .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
+        e.image?.let { b.setPosterArtUri(Uri.parse(it)) }
+        e.episodeTitle?.let { b.setEpisodeTitle(it) }
+        e.season?.let { b.setSeasonNumber(it) }
+        e.episode?.let { b.setEpisodeNumber(it) }
+        e.durationMs?.let { b.setDurationMillis(it.toInt()) }
+        e.positionMs?.let { b.setLastPlaybackPositionMillis(it.toInt()) }
+        return b.build()
+    }
+
+    private companion object {
+        const val TAG = "WatchNext"
+        /** After the stop report: wait for the server to settle (and batch bursts of changes). */
+        const val REFRESH_DELAY_MS = 2_000L
+    }
+}

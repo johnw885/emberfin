@@ -119,7 +119,7 @@ fun EmberfinNavHost(
         }
     }
 
-    // Google TV search: open the title's page or the search screen, once a profile is active
+    // Google TV search and "Continue watching": open the title's page, the search screen or the player, once a profile is active
     // (after the picker, when there are several profiles).
     LaunchedEffect(Unit) {
         deepLinks.collect { link ->
@@ -129,6 +129,10 @@ fun EmberfinNavHost(
             when (link) {
                 is com.johnw.emberfin.search.DeepLink.Details -> nav.navigate(DetailsRoute(link.itemId))
                 is com.johnw.emberfin.search.DeepLink.Search -> nav.navigate(VoiceSearchRoute(link.query))
+                is com.johnw.emberfin.search.DeepLink.Play -> {
+                    val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
+                    nav.navigate(PlayerRoute(link.itemId, PlayerArgs.RESUME)) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
+                }
             }
         }
     }

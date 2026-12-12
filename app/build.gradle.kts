@@ -127,6 +127,7 @@ dependencies {
     implementation(libs.aboutlibraries.core)
     // Installs the Baseline Profile on sideloaded and Play installs (Play also uses it at install time).
     implementation(libs.androidx.profileinstaller)
+    implementation(libs.androidx.tvprovider)
 
     testImplementation(libs.junit)
 }
