@@ -29,5 +29,7 @@ import kotlinx.serialization.Serializable
 }
 
 @Serializable data object SearchRoute
+/** Search opened by Google TV ("search for X on Emberfin") with the query filled in. */
+@Serializable data class VoiceSearchRoute(val query: String)
 @Serializable data object SettingsRoute
 @Serializable data object LicensesRoute

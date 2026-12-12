@@ -246,12 +246,17 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         }.awaitAll().flatten().reversed().toMap()
     }
 
-    /** Christmas titles (see [ChristmasSeason]): tagged `christmas` or in a "Christmas" genre. */
-    suspend fun christmas(s: ActiveSession, limit: Int = 60): List<BaseItemDto> = coroutineScope {
+    /**
+     * A seasonal row's titles (see [Season]): tagged, and/or in its genre. A genre that's only a
+     * fallback is asked for only when nothing has the tag.
+     */
+    suspend fun seasonal(s: ActiveSession, season: Season, limit: Int = 60): List<BaseItemDto> = coroutineScope {
         val kinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)
-        val byTag = async { items(s, kinds = kinds, tags = listOf(ChristmasSeason.TAG), sortBy = listOf(ItemSortBy.RANDOM), limit = limit).items }
-        val byGenre = async { items(s, kinds = kinds, genres = listOf(ChristmasSeason.GENRE), sortBy = listOf(ItemSortBy.RANDOM), limit = limit).items }
-        (byTag.await() + byGenre.await()).distinctBy { it.id }
+        suspend fun byGenre() = items(s, kinds = kinds, genres = listOf(season.genre), sortBy = listOf(ItemSortBy.RANDOM), limit = limit).items
+        val genreAlongside = if (season.genreOnlyAsFallback) null else async { byGenre() }
+        val byTag = items(s, kinds = kinds, tags = listOf(season.tag), sortBy = listOf(ItemSortBy.RANDOM), limit = limit).items
+        val genre = genreAlongside?.await() ?: if (byTag.isEmpty()) byGenre() else emptyList()
+        season.combine(byTag, genre) { it.id }
     }
 
     /** The user's playlists (video ones only; music isn't supported). */

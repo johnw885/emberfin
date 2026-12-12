@@ -48,6 +48,8 @@ data class AppSettings(
     val subtitleBackground: Boolean = true,
     /** Muted trailers on the billboard (Session 5a plays them). */
     val billboardTrailers: Boolean = true,
+    /** The title's theme song, quietly, on series and movie pages. */
+    val themeMusic: Boolean = true,
 ) {
     fun playback() = PlaybackSettings(
         maxStreamingBitrate = maxBitrate,
@@ -79,6 +81,7 @@ data class AppSettings(
                 subtitleScale = mine(Keys.SUBTITLE_SCALE) ?: d.subtitleScale,
                 subtitleBackground = mine(Keys.SUBTITLE_BACKGROUND) ?: d.subtitleBackground,
                 billboardTrailers = mine(Keys.BILLBOARD_TRAILERS) ?: d.billboardTrailers,
+                themeMusic = mine(Keys.THEME_MUSIC) ?: d.themeMusic,
             )
         }
 
@@ -102,6 +105,7 @@ data class AppSettings(
             mine(Keys.SUBTITLE_SCALE, s.subtitleScale, before.subtitleScale)
             mine(Keys.SUBTITLE_BACKGROUND, s.subtitleBackground, before.subtitleBackground)
             mine(Keys.BILLBOARD_TRAILERS, s.billboardTrailers, before.billboardTrailers)
+            mine(Keys.THEME_MUSIC, s.themeMusic, before.themeMusic)
         }
     }
 
@@ -115,11 +119,12 @@ data class AppSettings(
         val SUBTITLE_SCALE = floatPreferencesKey("subtitle_scale")
         val SUBTITLE_BACKGROUND = booleanPreferencesKey("subtitle_background")
         val BILLBOARD_TRAILERS = booleanPreferencesKey("billboard_trailers")
+        val THEME_MUSIC = booleanPreferencesKey("theme_music")
         fun segment(type: MediaSegmentType) = stringPreferencesKey("segment_${type.name.lowercase()}")
 
         /** The per-profile keys (the TV-wide ones are the other three). */
         val PROFILE: List<Preferences.Key<*>> =
-            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS) + SEGMENT_TYPES.map(::segment)
+            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC) + SEGMENT_TYPES.map(::segment)
 
         /**
          * [key] for one profile: `p/<profile>/<name>`. Preferences keys compare by name and the

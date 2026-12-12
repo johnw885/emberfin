@@ -37,11 +37,15 @@ import org.jellyfin.sdk.model.api.PlayCommand
 
 /** What screens can ask the app to do. Kept small so screens don't know about routes. */
 class AppNavigator(private val nav: NavHostController, private val preview: PreviewPlayer? = null) {
+    private val syncPlay: com.johnw.emberfin.syncplay.SyncPlay by org.koin.java.KoinJavaComponent.inject(com.johnw.emberfin.syncplay.SyncPlay::class.java)
+
     fun details(itemId: String) = nav.navigate(DetailsRoute(itemId))
     fun person(personId: String) = nav.navigate(PersonRoute(personId))
     fun play(itemId: String, startMs: Long = PlayerArgs.RESUME) {
         // One decoder at a time: the billboard's trailer goes before the player opens its own.
         preview?.release()
+        // In a SyncPlay group the whole group plays it; the group's queue update opens the player.
+        if (syncPlay.inGroup) return syncPlay.setQueue(itemId, startMs)
         nav.navigate(PlayerRoute(itemId, startMs))
     }
     fun search() = nav.navigate(SearchRoute) { launchSingleTop = true }
@@ -63,7 +67,11 @@ class AppNavigator(private val nav: NavHostController, private val preview: Prev
 }
 
 @Composable
-fun EmberfinNavHost(nav: NavHostController, debugPlay: Flow<PlayerRoute>) {
+fun EmberfinNavHost(
+    nav: NavHostController,
+    debugPlay: Flow<PlayerRoute>,
+    deepLinks: Flow<com.johnw.emberfin.search.DeepLink> = kotlinx.coroutines.flow.emptyFlow(),
+) {
     val sessions: SessionManager = koinInject()
     val preview: PreviewPlayer = koinInject()
     val app = androidx.compose.runtime.remember(nav) { AppNavigator(nav, preview) }
@@ -112,6 +120,36 @@ fun EmberfinNavHost(nav: NavHostController, debugPlay: Flow<PlayerRoute>) {
             preview.release()
             val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
             nav.navigate(route) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
+        }
+    }
+
+    // SyncPlay: the group switched to a title (someone pressed Play, or we joined mid-film).
+    val syncPlay: com.johnw.emberfin.syncplay.SyncPlay = koinInject()
+    LaunchedEffect(Unit) {
+        syncPlay.queue.collect { start ->
+            if (sessions.current.value == null) return@collect
+            preview.release()
+            val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
+            if (onPlayer) syncPlay.handingOver = true
+            nav.navigate(PlayerRoute(start.itemId, start.startMs)) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
+        }
+    }
+
+    // Google TV search and "Continue watching": open the title's page, the search screen or the player, once a profile is active
+    // (after the picker, when there are several profiles).
+    LaunchedEffect(Unit) {
+        deepLinks.collect { link ->
+            sessions.current.first { it != null }
+            kotlinx.coroutines.delay(400) // let the start screen hand over to Main first
+            preview.release()
+            when (link) {
+                is com.johnw.emberfin.search.DeepLink.Details -> nav.navigate(DetailsRoute(link.itemId))
+                is com.johnw.emberfin.search.DeepLink.Search -> nav.navigate(VoiceSearchRoute(link.query))
+                is com.johnw.emberfin.search.DeepLink.Play -> {
+                    val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
+                    nav.navigate(PlayerRoute(link.itemId, PlayerArgs.RESUME)) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
+                }
+            }
         }
     }
 
@@ -165,6 +203,7 @@ fun EmberfinNavHost(nav: NavHostController, debugPlay: Flow<PlayerRoute>) {
             )
         }
         composable<SearchRoute> { SearchScreen(app) }
+        composable<VoiceSearchRoute> { entry -> SearchScreen(app, initialQuery = entry.toRoute<VoiceSearchRoute>().query) }
         composable<SettingsRoute> { SettingsScreen(app) }
         composable<LicensesRoute> { LicensesScreen(app) }
     }

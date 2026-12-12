@@ -154,6 +154,11 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     vm.update { it.copy(billboardTrailers = !it.billboardTrailers) }
                 }
             }
+            item {
+                SettingRow("Theme music on title pages", onOff(s.themeMusic), hint = "The show's or film's theme song, quietly, when the server has one") {
+                    vm.update { it.copy(themeMusic = !it.themeMusic) }
+                }
+            }
 
             section("About")
             item { SettingRow("Emberfin ${vm.appVersion}", value = "A client for Jellyfin, not affiliated with the Jellyfin project", onClick = {}) }

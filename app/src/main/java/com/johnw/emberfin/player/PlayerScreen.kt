@@ -85,6 +85,9 @@ fun PlayerScreen(args: PlayerArgs, onExit: () -> Unit, onOpen: (itemId: String) 
 private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (String) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val episodes by vm.episodes.collectAsStateWithLifecycle()
+    val streamInfo by vm.streamInfo.collectAsStateWithLifecycle()
+    /** OK went down where it would play/pause: that happens on release, unless it's held (stream info). */
+    var okPending by remember { mutableStateOf(false) }
     var episodesRow by remember { mutableStateOf(EpisodesRow.EPISODES) }
     var episodeFocus by remember { mutableIntStateOf(0) }
     var postFocus by remember { mutableIntStateOf(0) }
@@ -258,6 +261,12 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         val native = ev.nativeKeyEvent
         val code = native.keyCode
         val handled = code in HANDLED_KEYS
+        if (ev.type == KeyEventType.KeyUp && code in OK_KEYS && okPending) {
+            okPending = false
+            vm.controller.togglePlayPause()
+            showOverlay()
+            return true
+        }
         if (ev.type != KeyEventType.KeyDown) return handled
         lastInput = System.currentTimeMillis()
         vm.onUserInput()
@@ -266,6 +275,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         val post = state.postPlay
         if (code == AndroidKey.KEYCODE_BACK) {
             when {
+                streamInfo != null -> vm.closeStreamInfo()
                 state.error != null -> onExit()
                 state.stillWatching != null -> onExit()
                 menuOpen -> menuOpen = false
@@ -277,6 +287,10 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 overlay && playing -> { overlay = false; focus = PlayerFocus.SEEK_BAR }
                 else -> onExit()
             }
+            return true
+        }
+        if (code == AndroidKey.KEYCODE_INFO) {
+            vm.toggleStreamInfo()
             return true
         }
         if (state.error != null) {
@@ -351,9 +365,11 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                     vm.openEpisodes()
                     focus = PlayerFocus.SEEK_BAR
                 }
-                else -> {
-                    vm.controller.togglePlayPause()
-                    showOverlay()
+                // Play/pause on release; held down, it opens the stream info panel instead.
+                native.repeatCount == 0 -> okPending = true
+                okPending -> {
+                    okPending = false
+                    vm.toggleStreamInfo()
                 }
             }
         }
@@ -402,6 +418,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         state.notice?.let { Notice(it) }
         state.error?.let { ErrorPanel(it) }
         if (menuOpen) TrackMenu(state, subtitleOptions, menuColumn, menuRow)
+        streamInfo?.let { StreamInfoPanel(it) }
     }
 }
 
@@ -412,6 +429,7 @@ private const val OVERLAY_HIDE_MS = 5_000L
 private val HANDLED_KEYS = setOf(
     AndroidKey.KEYCODE_DPAD_LEFT, AndroidKey.KEYCODE_DPAD_RIGHT, AndroidKey.KEYCODE_DPAD_UP, AndroidKey.KEYCODE_DPAD_DOWN,
     AndroidKey.KEYCODE_DPAD_CENTER, AndroidKey.KEYCODE_ENTER, AndroidKey.KEYCODE_NUMPAD_ENTER, AndroidKey.KEYCODE_BACK,
+    AndroidKey.KEYCODE_INFO,
 )
 
 /**

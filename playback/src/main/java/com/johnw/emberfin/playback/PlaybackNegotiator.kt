@@ -44,6 +44,9 @@ data class StreamPlan(
      * switching away from it needs a new stream: ExoPlayer can't hide pixels.
      */
     val burnedSubtitleIndex: Int? = null,
+    /** The file's container ("mkv") and bitrate (bits/s), for the stream info panel. */
+    val container: String? = null,
+    val sourceBitrate: Int? = null,
 ) {
     val isTranscoding: Boolean get() = playMethod == PlayMethod.TRANSCODE
 }
@@ -180,6 +183,8 @@ class PlaybackNegotiator(
                 externalSubtitles = externals,
                 runTimeTicks = source.runTimeTicks,
                 burnedSubtitleIndex = burnedSubtitle(method, request.subtitleStreamIndex, streams, externals),
+                container = source.container,
+                sourceBitrate = source.bitrate,
             )
         }
 

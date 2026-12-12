@@ -21,7 +21,10 @@ import com.johnw.emberfin.playback.SegmentCommand
 import com.johnw.emberfin.playback.SegmentController
 import com.johnw.emberfin.playback.SegmentUi
 import com.johnw.emberfin.playback.StillWatchingPolicy
+import com.johnw.emberfin.playback.StreamFacts
+import com.johnw.emberfin.playback.StreamInfoText
 import com.johnw.emberfin.playback.StreamPlan
+import com.johnw.emberfin.playback.StreamStats
 import com.johnw.emberfin.playback.TrackMemory
 import com.johnw.emberfin.playback.Trickplay
 import com.johnw.emberfin.ui.Art
@@ -39,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.mediaSegmentApi
+import org.jellyfin.sdk.api.client.extensions.sessionApi
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -49,6 +53,7 @@ import org.jellyfin.sdk.model.api.PlayCommand
 import org.jellyfin.sdk.model.api.PlayRequest
 import org.jellyfin.sdk.model.api.PlaystateCommand
 import org.jellyfin.sdk.model.api.PlaystateRequest
+import org.jellyfin.sdk.model.api.TranscodingInfo
 import org.jellyfin.sdk.model.serializer.toUUID
 
 /**
@@ -158,6 +163,11 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     )
 
     val controller = PlaybackController(app, app.appScope, api, authorizationHeader, settings, this)
+    private val syncPlay: com.johnw.emberfin.syncplay.SyncPlay by org.koin.java.KoinJavaComponent.inject(com.johnw.emberfin.syncplay.SyncPlay::class.java)
+    /** Follows the SyncPlay group while in one (a no-op otherwise). */
+    private val syncBridge = com.johnw.emberfin.syncplay.SyncPlayBridge(syncPlay, controller, viewModelScope) {
+        _state.update { it.copy(finished = true) }
+    }
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -231,7 +241,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                     ),
                 )
                 val (title, subtitle) = titles(item)
-                controller.load(plan, start, title, subtitle)
+                // In a SyncPlay group the item waits, paused, until the whole group is ready.
+                syncBridge.load { inGroup -> controller.load(plan, start, title, subtitle, playWhenReady = !inGroup) }
                 _state.update {
                     it.copy(
                         title = title,
@@ -334,6 +345,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     /** Plays [next], keeping the queue in order (so Previous goes back). */
     private fun advance() {
         val upcoming = next ?: return
+        // In a SyncPlay group the group moves on together (its queue update reopens the player).
+        if (syncPlay.inGroup) return syncPlay.setQueue(upcoming.id.toString(), 0)
         play(queue.advanceTo(upcoming.id), queue.startMs)
     }
 
@@ -480,6 +493,76 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         if (target == item?.id) return
         seasonEpisodes.clear() // Watched state changes as episodes play.
         play(queue.replaceWith(target), queue.startMs)
+    }
+
+    // --- Stream info panel (long-press OK or Info) ---
+
+    private val _streamInfo = MutableStateFlow<List<Pair<String, String>>?>(null)
+    /** The panel's rows while it's open, else null. Refreshed every second only while open. */
+    val streamInfo: StateFlow<List<Pair<String, String>>?> = _streamInfo.asStateFlow()
+    private val streamStats = StreamStats().also { it.attachTo(controller.player) }
+    private var streamInfoJob: Job? = null
+
+    fun toggleStreamInfo() = if (streamInfoJob != null) closeStreamInfo() else openStreamInfo()
+
+    private fun openStreamInfo() {
+        streamInfoJob = viewModelScope.launch {
+            var server: TranscodingInfo? = null
+            var tick = 0
+            while (isActive) {
+                val plan = controller.plan
+                // The server's view of our transcode (copy or encode, and why), every 5 s.
+                if (plan?.isTranscoding == true && tick % 5 == 0) server = serverTranscode() ?: server
+                if (plan?.isTranscoding != true) server = null
+                _streamInfo.value = plan?.let { StreamInfoText.rows(streamFacts(it, server)) } ?: listOf("Play method" to "Loading…")
+                tick++
+                delay(1_000)
+            }
+        }
+    }
+
+    fun closeStreamInfo() {
+        streamInfoJob?.cancel()
+        streamInfoJob = null
+        _streamInfo.value = null
+    }
+
+    private suspend fun serverTranscode(): TranscodingInfo? = runCatching {
+        withContext(Dispatchers.IO) {
+            api.sessionApi.getSessions(deviceId = api.deviceInfo.id).content.firstOrNull()?.transcodingInfo
+        }
+    }.onFailure { Log.w(TAG, "No session info", it) }.getOrNull()
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun streamFacts(plan: StreamPlan, server: TranscodingInfo?): StreamFacts {
+        val player = controller.player
+        val video = player.videoFormat
+        val audio = player.audioFormat
+        val dropped = player.videoDecoderCounters?.let { it.ensureUpdated(); it.droppedBufferCount } ?: 0
+        val track = streamStats.audioTrack
+        return StreamFacts(
+            playMethod = plan.playMethod,
+            tier = plan.tier,
+            sourceContainer = plan.container,
+            sourceBitrate = plan.sourceBitrate,
+            transcodeUrl = plan.url.takeIf { plan.isTranscoding },
+            serverTranscode = server,
+            sourceVideo = plan.streams.firstOrNull { it.type == MediaStreamType.VIDEO },
+            sourceAudio = plan.streams.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == controller.audioIndex },
+            videoMime = video?.sampleMimeType,
+            width = video?.width?.takeIf { it > 0 } ?: 0,
+            height = video?.height?.takeIf { it > 0 } ?: 0,
+            frameRate = video?.frameRate?.takeIf { it > 0 } ?: 0f,
+            colorTransfer = video?.colorInfo?.colorTransfer?.takeIf { it != androidx.media3.common.Format.NO_VALUE },
+            videoDecoder = streamStats.videoDecoder,
+            audioMime = audio?.sampleMimeType,
+            audioChannels = audio?.channelCount?.takeIf { it > 0 } ?: 0,
+            audioOutputEncoding = track?.encoding,
+            audioOutputChannels = track?.channelConfig?.let { Integer.bitCount(it) }?.takeIf { it > 0 },
+            audioDecoder = streamStats.audioDecoder,
+            droppedFrames = dropped,
+            bandwidthBps = streamStats.bandwidthBps,
+        )
     }
 
     // --- Remote control: another Jellyfin client (a phone) driving this player ---
@@ -638,6 +721,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     }
 
     override fun onCleared() {
+        syncBridge.release()
+        // Closing the player leaves the group (it would wait for this TV), unless the group itself replaced it.
+        if (syncPlay.handingOver) syncPlay.handingOver = false else syncPlay.leaveQuietly()
         // Browse screens reload progress and Continue Watching once the server has the stop.
         controller.release(onReported = { app.userData.bump() })
     }

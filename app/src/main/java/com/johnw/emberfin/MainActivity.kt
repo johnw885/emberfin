@@ -24,19 +24,25 @@ import kotlinx.coroutines.flow.receiveAsFlow
 
 class MainActivity : ComponentActivity() {
     private val debugPlay = Channel<PlayerRoute>(Channel.CONFLATED)
+    /** Google TV search: a title to open or a query to search for. */
+    private val deepLinks = Channel<com.johnw.emberfin.search.DeepLink>(Channel.CONFLATED)
     private val settings: SettingsStore by inject()
     private val health: com.johnw.emberfin.data.ApiHealth by inject()
     private val remote: com.johnw.emberfin.remote.RemoteControl by inject()
+    private val syncPlay: com.johnw.emberfin.syncplay.SyncPlay by inject()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleDebugIntent(intent)
+        if (savedInstanceState == null) {
+            handleDebugIntent(intent)
+            handleDeepLink(intent)
+        }
         setContent {
             // Settings load in the background at app start; screens read them from memory.
             val settingsReady by settings.ready.collectAsState(initial = false)
             EmberfinTheme {
                 Box(Modifier.fillMaxSize().background(EmberfinColors.Background)) {
-                    if (settingsReady) EmberfinNavHost(rememberNavController(), debugPlay.receiveAsFlow())
+                    if (settingsReady) EmberfinNavHost(rememberNavController(), debugPlay.receiveAsFlow(), deepLinks.receiveAsFlow())
                     com.johnw.emberfin.remote.RemoteMessageBanner(remote)
                 }
             }
@@ -50,12 +56,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         remote.setForeground(false)
+        // Nobody's watching here any more: don't make a SyncPlay group wait for this TV.
+        syncPlay.leaveQuietly()
         super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleDebugIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(intent: Intent?) {
+        intent ?: return
+        val link = com.johnw.emberfin.search.DeepLinks.parse(
+            intent.action, intent.dataString, intent.getStringExtra(android.app.SearchManager.QUERY),
+        ) ?: return
+        deepLinks.trySend(link)
     }
 
     /**
