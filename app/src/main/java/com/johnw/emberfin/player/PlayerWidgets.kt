@@ -59,7 +59,7 @@ fun BoxScope.PlayerOverlay(
             .align(Alignment.TopStart)
             .fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Scrim, Color.Transparent)))
-            .padding(start = 56.dp, end = 56.dp, top = 32.dp, bottom = 48.dp),
+            .padding(start = 56.dp, end = 180.dp, top = 32.dp, bottom = 48.dp), // end: room for PlayerClock
     ) {
         Text(state.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         state.subtitle?.let { Text(it, color = EmberfinColors.Muted, fontSize = 18.sp, maxLines = 1) }
