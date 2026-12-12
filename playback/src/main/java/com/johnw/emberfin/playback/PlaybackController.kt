@@ -167,6 +167,7 @@ class PlaybackController(
                 when (state) {
                     Player.STATE_READY -> if (!started) onStarted()
                     Player.STATE_ENDED -> listener.onEnded()
+                    Player.STATE_IDLE, Player.STATE_BUFFERING -> Unit
                 }
             }
 

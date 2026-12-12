@@ -80,6 +80,7 @@ class SessionManager(
     }
 
     /** The app has shown the "sign in again" screen for the last expired profile. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun clearExpired() = _expired.resetReplayCache()
 
     val accounts: Flow<List<Account>> = store.accounts

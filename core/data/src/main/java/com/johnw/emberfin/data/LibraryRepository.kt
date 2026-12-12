@@ -257,7 +257,7 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
     /** The user's playlists (video ones only; music isn't supported). */
     suspend fun playlists(s: ActiveSession, limit: Int = 24): List<BaseItemDto> = items(
         s, kinds = listOf(BaseItemKind.PLAYLIST), sortBy = listOf(ItemSortBy.DATE_CREATED), order = SortOrder.DESCENDING, limit = limit,
-    ).items.filter { it.mediaType == null || it.mediaType == MediaType.VIDEO || it.mediaType == MediaType.UNKNOWN }
+    ).items.filter { it.mediaType == MediaType.VIDEO || it.mediaType == MediaType.UNKNOWN }
 
     /** What's inside a collection (by release date) or a playlist (in playlist order). */
     suspend fun children(s: ActiveSession, parent: BaseItemDto, limit: Int = 200): List<BaseItemDto> = io {

@@ -27,7 +27,7 @@ class SharedLoadCache<K, V>(
             val now = clock()
             val e = entries[key]
             val usable = e != null && !e.value.isCancelled && (!e.value.isCompleted || now - e.startedAt < ttlMs)
-            if (usable) e!!.value
+            if (usable) e.value
             else scope.async { load() }.also { entries[key] = Entry(now, it) }
         }
         return deferred.await()

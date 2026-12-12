@@ -265,7 +265,7 @@ private fun Results(
                 progress = ItemFormat.progress(item), played = ItemFormat.played(item), showCaption = true,
                 width = PosterWidth,
                 onClick = { open(item) },
-                modifier = restoreModifier(item, vm, restore),
+                modifier = Modifier.restoreFocus(item, vm, restore),
             )
         }
         if (state.people.isNotEmpty()) {
@@ -276,7 +276,7 @@ private fun Results(
                     name = person.name.orEmpty(),
                     role = null,
                     onClick = { openPerson(person) },
-                    modifier = restoreModifier(person, vm, restore),
+                    modifier = Modifier.restoreFocus(person, vm, restore),
                 )
             }
         }
@@ -288,7 +288,7 @@ private fun Results(
                     subtitle = ItemFormat.episodeLine(item), progress = ItemFormat.progress(item),
                     width = PosterWidth * 2 + Dimens.TileGap,
                     onClick = { open(item) },
-                    modifier = restoreModifier(item, vm, restore),
+                    modifier = Modifier.restoreFocus(item, vm, restore),
                 )
             }
         }
@@ -301,8 +301,9 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.header(text: Str
     }
 }
 
-private fun restoreModifier(item: BaseItemDto, vm: SearchViewModel, restore: FocusRequester): Modifier =
-    (if (item.id.toString() == vm.lastResult) Modifier.focusRequester(restore) else Modifier)
+/** Remembers the focused result, and takes focus back to it when the screen returns. */
+private fun Modifier.restoreFocus(item: BaseItemDto, vm: SearchViewModel, restore: FocusRequester): Modifier =
+    (if (item.id.toString() == vm.lastResult) focusRequester(restore) else this)
         .onFocusChanged { if (it.isFocused) vm.lastResult = item.id.toString() }
 
 private const val COLUMNS = 5

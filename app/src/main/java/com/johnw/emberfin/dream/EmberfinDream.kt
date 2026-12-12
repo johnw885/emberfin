@@ -19,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.createBitmap
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -194,7 +195,7 @@ class EmberfinDream : DreamService() {
     private fun shade(): Bitmap {
         val w = 192
         val h = 108
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bmp = createBitmap(w, h)
         val c = Canvas(bmp)
         val p = Paint().apply { isDither = true }
         val bg = EmberfinColors.Background.toArgb() and 0x00FFFFFF
