@@ -5,6 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.johnw.emberfin.data.SharedHttp
 import okhttp3.OkHttpClient
 
 /**
@@ -17,8 +18,8 @@ import okhttp3.OkHttpClient
 object ServerDataSource {
     private const val USER_AGENT = "Emberfin"
 
-    /** One connection pool for every player. */
-    private val client: OkHttpClient by lazy { OkHttpClient.Builder().build() }
+    /** Every player (and the billboard trailers) shares this, on the app-wide OkHttp base. */
+    private val client: OkHttpClient by lazy { SharedHttp.base.newBuilder().build() }
 
     fun factory(serverUrl: String?, authorizationHeader: String): DataSource.Factory {
         val upstream = OkHttpDataSource.Factory(client).setUserAgent(USER_AGENT)

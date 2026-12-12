@@ -29,7 +29,8 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     // The SDK logs through SLF4J but doesn't ship the API at runtime.
     implementation(libs.slf4j.api)
-    implementation(libs.okhttp)
+    // api: SharedHttp.base is an OkHttpClient that :playback and :app build on.
+    api(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     api(libs.kotlinx.serialization.json)
     implementation(libs.androidx.datastore.preferences)
