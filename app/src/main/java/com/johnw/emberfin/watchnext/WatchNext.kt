@@ -2,7 +2,7 @@ package com.johnw.emberfin.watchnext
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.net.Uri
+import androidx.core.net.toUri
 import android.util.Log
 import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
@@ -103,9 +103,9 @@ class WatchNext(
             .setLastEngagementTimeUtcMillis(e.engagedMs)
             .setTitle(e.title)
             .setInternalProviderId(e.itemId)
-            .setIntentUri(Uri.parse(DeepLinks.playUri(e.itemId)))
+            .setIntentUri(DeepLinks.playUri(e.itemId).toUri())
             .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
-        e.image?.let { b.setPosterArtUri(Uri.parse(it)) }
+        e.image?.let { b.setPosterArtUri(it.toUri()) }
         e.episodeTitle?.let { b.setEpisodeTitle(it) }
         e.season?.let { b.setSeasonNumber(it) }
         e.episode?.let { b.setEpisodeNumber(it) }
