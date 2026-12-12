@@ -45,7 +45,7 @@ fun appModule(app: EmberfinApp) = module {
     single { JellyfinClientFactory(get(), get(), BuildConfig.VERSION_NAME, get()) }
     single { ServerRepository(get()) }
     single { AuthRepository(get()) }
-    single { SessionManager(get(), get(), get(), get(), get()) }
+    single { SessionManager(get(), get(), get(), get(), get(), get<RowCache>()) }
     single { LibraryRepository() }
     single { UserDataVersion() }
     single { EmberfinDatabase.create(get()) }

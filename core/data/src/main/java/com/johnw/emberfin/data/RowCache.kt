@@ -21,6 +21,8 @@ interface RowCache {
     suspend fun load(key: String): CachedScreen?
     suspend fun save(key: String, billboard: BaseItemDto?, rows: List<CachedRow>)
     suspend fun clear(prefix: String)
+    /** Deletes every screen of one profile (see [ScreenCacheKeys]), when it's removed or its sign-in expires. */
+    suspend fun clearProfile(profileKey: String)
 }
 
 /** Shared JSON encoding of cached rows (the SDK's models are kotlinx-serializable). */

@@ -14,6 +14,7 @@ import com.johnw.emberfin.data.CachedRow
 import com.johnw.emberfin.data.CachedScreen
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.RowCodec
+import com.johnw.emberfin.data.ScreenCacheKeys
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -36,6 +37,12 @@ interface ScreenCacheDao {
 
     @Query("DELETE FROM screen_cache WHERE `key` LIKE :prefix || '%'")
     suspend fun deletePrefix(prefix: String)
+
+    @Query("SELECT `key` FROM screen_cache")
+    suspend fun keys(): List<String>
+
+    @Query("DELETE FROM screen_cache WHERE `key` IN (:keys)")
+    suspend fun delete(keys: List<String>)
 }
 
 /**
@@ -99,4 +106,10 @@ class RoomRowCache(private val dao: ScreenCacheDao) : RowCache {
     }
 
     override suspend fun clear(prefix: String) = withContext(Dispatchers.IO) { dao.deletePrefix(prefix) }
+
+    override suspend fun clearProfile(profileKey: String) = withContext(Dispatchers.IO) {
+        // A few rows per profile, so reading the keys and matching them here is cheap (and avoids LIKE wildcards in ids).
+        val mine = dao.keys().filter { ScreenCacheKeys.belongsTo(it, profileKey) }
+        if (mine.isNotEmpty()) dao.delete(mine)
+    }
 }
