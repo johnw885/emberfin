@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     private val settings: SettingsStore by inject()
     private val health: com.johnw.emberfin.data.ApiHealth by inject()
     private val remote: com.johnw.emberfin.remote.RemoteControl by inject()
+    private val syncPlay: com.johnw.emberfin.syncplay.SyncPlay by inject()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +52,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         remote.setForeground(false)
+        // Nobody's watching here any more: don't make a SyncPlay group wait for this TV.
+        syncPlay.leaveQuietly()
         super.onStop()
     }
 

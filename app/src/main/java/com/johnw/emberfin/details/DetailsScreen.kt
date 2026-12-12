@@ -294,6 +294,7 @@ private fun Header(
             )
             RateButton(state.thumbs, vm::setThumbs, track("rate"))
             if (ItemFormat.canMarkPlayed(title)) WatchedButton(title, state.played, vm::setPlayed, track("watched"))
+            com.johnw.emberfin.syncplay.WatchTogetherButton(vm.session.account.userName, track("together"))
         }
         // "Ends at 10:42 PM" under Play/Resume, from what's left to watch.
         target?.let { EndsAt.remainingMs(it, resume = (it.userData?.playbackPositionTicks ?: 0) > 0 && ItemFormat.progress(it) != null) }?.let { left ->

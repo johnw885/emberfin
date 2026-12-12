@@ -54,6 +54,7 @@ fun appModule(app: EmberfinApp) = module {
     single { RemoteControl(get(), get(), get()) }
     single(createdAtStart = true) { com.johnw.emberfin.watchnext.WatchNext(get(), get(), get(), get(), get()) }
     single { com.johnw.emberfin.details.ThemeMusic(get(), get(), get()) }
+    single { com.johnw.emberfin.syncplay.SyncPlay(get(), get(), get()) }
 
     viewModel { ProfilesViewModel(get(), get()) }
     viewModel { AddProfileViewModel(get(), get(), get()) }
