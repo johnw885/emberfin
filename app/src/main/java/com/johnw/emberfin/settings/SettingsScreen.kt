@@ -97,10 +97,6 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     }
                 }
             }
-            item {
-                val detail = listOfNotNull(server.version?.let { "Jellyfin $it" }, server.url).joinToString("  ·  ")
-                SettingRow("Server: ${server.name}", value = detail, onClick = {})
-            }
 
             section("This TV")
             item {
@@ -156,8 +152,9 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
             }
 
             section("About")
-            item { SettingRow("Emberfin ${vm.appVersion}", value = "A client for Jellyfin, not affiliated with the Jellyfin project", onClick = {}) }
-            item { SettingRow("Open-source licences", value = null, onClick = nav::licenses) }
+            aboutSection(vm, server, nav) { title, labels, selected, onPick ->
+                choice = OpenChoice(title, labels, selected) { i -> choice = null; onPick(i) }
+            }
         }
     }
 
