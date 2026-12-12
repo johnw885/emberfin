@@ -501,6 +501,14 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         _state.update { it.copy(remotePing = it.remotePing + 1) }
     }
 
+    /** Media keys and HDMI-CEC: input like any key, and Play answers "still watching?" like Continue. */
+    override fun onSessionPlayPause(play: Boolean): Boolean {
+        stillWatching.onInput()
+        if (!play || _state.value.stillWatching == null) return false
+        continueWatching()
+        return true
+    }
+
     /** Unpause from a phone also answers a waiting "still watching?" prompt. */
     private fun resumeFromRemote() {
         if (_state.value.stillWatching != null) continueWatching() else controller.setPlaying(true)

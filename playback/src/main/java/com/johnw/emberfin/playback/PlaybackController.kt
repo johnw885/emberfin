@@ -11,6 +11,7 @@ import android.view.SurfaceHolder
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -63,6 +64,12 @@ class PlaybackController(
     interface Listener {
         fun onFatalError(error: PlaybackException, plan: StreamPlan, positionMs: Long)
         fun onEnded()
+
+        /**
+         * Play or pause from the remote's media keys, HDMI-CEC or Google TV (through the
+         * MediaSession). True = the screen handled it (Play on "Are you still watching?").
+         */
+        fun onSessionPlayPause(play: Boolean): Boolean = false
     }
 
     private val main = CoroutineScope(Dispatchers.Main)
@@ -88,7 +95,17 @@ class PlaybackController(
         .setSeekForwardIncrementMs(10_000)
         .build()
 
-    private val mediaSession: MediaSession = MediaSession.Builder(context, player)
+    /**
+     * What the MediaSession drives: the player, with play/pause going through [onSessionPlayPause]
+     * so media keys follow the screen's rules (the refresh-rate wait, "Are you still watching?").
+     */
+    private val sessionPlayer = object : ForwardingPlayer(player) {
+        override fun play() = onSessionPlayPause(play = true)
+        override fun pause() = onSessionPlayPause(play = false)
+        override fun setPlayWhenReady(playWhenReady: Boolean) = onSessionPlayPause(playWhenReady)
+    }
+
+    private val mediaSession: MediaSession = MediaSession.Builder(context, sessionPlayer)
         .setId("emberfin-${sessionCounter++}")
         .build()
 
@@ -340,6 +357,17 @@ class PlaybackController(
         // A press during the refresh-rate wait means "play now".
         if (displayHold != null) return endDisplayHold(resume = true)
         player.playWhenReady = !player.playWhenReady
+    }
+
+    private fun onSessionPlayPause(play: Boolean) {
+        if (released) return
+        val handled = listener.onSessionPlayPause(play)
+        when (SessionPlayPolicy.decide(play, holdingForDisplay = displayHold != null, handledByScreen = handled)) {
+            SessionPlayAction.HANDLED, SessionPlayAction.KEEP_WAITING -> Unit
+            SessionPlayAction.CANCEL_HOLD -> endDisplayHold(resume = false)
+            SessionPlayAction.PLAY -> setPlaying(true)
+            SessionPlayAction.PAUSE -> setPlaying(false)
+        }
     }
 
     fun setPlaying(playing: Boolean) {
