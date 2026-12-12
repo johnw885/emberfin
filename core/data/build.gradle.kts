@@ -6,7 +6,10 @@
 
 android {
     namespace = "com.johnw.emberfin.data"
-    compileSdk = 37
+    // 37.1: Compose 1.13 (BOM 2026.12) needs at least this API level.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         minSdk = 28
