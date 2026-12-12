@@ -117,16 +117,22 @@ object ItemFormat {
         return listOfNotNull(episodeCode(item), left).joinToString("  ·  ")
     }
 
-    /** "2019 · PG-13 · 2h 14m" (or "3 Seasons" for a series). */
+    /** "2019 · 2h 14m · ★ 7.4" (or "3 Seasons" for a series). The age rating is a badge: [ageRating]. */
     fun metaParts(item: BaseItemDto): List<String> = buildList {
         item.productionYear?.let { add(it.toString()) }
-        item.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
         when (item.type) {
             BaseItemKind.SERIES -> item.childCount?.takeIf { it > 0 }?.let { add(if (it == 1) "1 Season" else "$it Seasons") }
             else -> runtime(item.runTimeTicks)?.let { add(it) }
         }
-        item.communityRating?.let { add("★ %.1f".format(it)) }
+        item.communityRating?.takeIf { it > 0f }?.let { add("★ %.1f".format(it)) }
     }
+
+    /** The critic score as a whole percent (Rotten Tomatoes style), null when missing. */
+    fun criticScore(item: BaseItemDto): Int? =
+        item.criticRating?.takeIf { it > 0f && it <= 100f }?.let { kotlin.math.round(it).toInt() }
+
+    /** The age rating ("PG-13", "TV-MA"), null when missing. */
+    fun ageRating(item: BaseItemDto): String? = item.officialRating?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
      * Quality badges from the first media source: 4K/HD, Dolby Vision / HDR10+ / HDR10 / HLG,

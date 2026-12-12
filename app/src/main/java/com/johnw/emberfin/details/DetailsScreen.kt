@@ -251,7 +251,10 @@ private fun Header(
     Column(modifier.fillMaxWidth().height(500.dp).padding(start = Dimens.ScreenPadding, top = 56.dp)) {
         TitleArt(api, title, height = 104.dp)
         Spacer(Modifier.height(14.dp))
-        MetaLine(ItemFormat.metaParts(title), ItemFormat.badges(badgeSource))
+        MetaLine(
+            ItemFormat.metaParts(title), ItemFormat.badges(badgeSource),
+            critic = ItemFormat.criticScore(title), ageRating = ItemFormat.ageRating(title),
+        )
         title.genres?.takeIf { it.isNotEmpty() }?.let {
             Spacer(Modifier.height(4.dp))
             Text(it.take(3).joinToString("  ·  "), style = EmberfinType.meta, color = Emberfin.colors.muted)
