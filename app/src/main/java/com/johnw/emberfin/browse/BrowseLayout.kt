@@ -397,7 +397,7 @@ private fun ContentRow(
                         RowStyle.Landscape -> LandscapeTile(
                             art = ItemFormat.landscape(api, item),
                             title = ItemFormat.title(item),
-                            subtitle = ItemFormat.episodeLine(item) ?: ItemFormat.remaining(item),
+                            subtitle = ItemFormat.tileLine(item),
                             progress = ItemFormat.progress(item),
                             played = ItemFormat.played(item),
                             onClick = { onClick(item) },

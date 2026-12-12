@@ -466,7 +466,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         number = indexNumber?.toString() ?: "",
         title = name.orEmpty(),
         overview = overview,
-        runtime = ItemFormat.runtime(runTimeTicks),
+        runtime = ItemFormat.remaining(this) ?: ItemFormat.runtime(runTimeTicks),
         progress = ItemFormat.progress(this),
         played = ItemFormat.played(this),
         art = ItemFormat.landscape(api, this),

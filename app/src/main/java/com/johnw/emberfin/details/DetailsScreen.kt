@@ -141,7 +141,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                 EpisodeTile(
                                     art = ItemFormat.landscape(api, ep),
                                     title = listOfNotNull(ep.indexNumber?.let { "$it." }, ep.name).joinToString(" "),
-                                    meta = ItemFormat.runtime(ep.runTimeTicks),
+                                    meta = ItemFormat.remaining(ep) ?: ItemFormat.runtime(ep.runTimeTicks),
                                     overview = ep.overview,
                                     progress = ItemFormat.progress(ep),
                                     played = ItemFormat.played(ep),
