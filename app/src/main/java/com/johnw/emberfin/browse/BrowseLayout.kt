@@ -397,7 +397,7 @@ private fun ContentRow(
                         RowStyle.Landscape -> LandscapeTile(
                             art = ItemFormat.landscape(api, item),
                             title = ItemFormat.title(item),
-                            subtitle = ItemFormat.episodeLine(item) ?: ItemFormat.remaining(item),
+                            subtitle = ItemFormat.tileLine(item),
                             progress = ItemFormat.progress(item),
                             played = ItemFormat.played(item),
                             onClick = { onClick(item) },
@@ -461,7 +461,10 @@ fun HeroInfo(
     Column(Modifier.widthIn(max = 460.dp)) {
         TitleArt(api, item, logoHeight)
         Spacer(Modifier.height(10.dp))
-        MetaLine(ItemFormat.metaParts(item), ItemFormat.badges(item))
+        MetaLine(
+            ItemFormat.metaParts(item), ItemFormat.badges(item),
+            critic = ItemFormat.criticScore(item), ageRating = ItemFormat.ageRating(item),
+        )
         ItemFormat.episodeLine(item)?.let {
             Spacer(Modifier.height(4.dp))
             Text(it, style = EmberfinType.bodyStrong, color = Emberfin.colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)

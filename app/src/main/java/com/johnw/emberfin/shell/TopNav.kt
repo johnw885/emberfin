@@ -78,6 +78,9 @@ fun TopNav(
             Spacer(Modifier.width(4.dp))
             NavItem(null, selected = false, onClick = onSettings, icon = EmberfinIcons.Settings)
         }
+        // Google TV hides the system clock in full-screen apps.
+        Spacer(Modifier.width(14.dp))
+        com.johnw.emberfin.ui.Clock(style = com.johnw.emberfin.ui.EmberfinType.bodyStrong)
     }
 }
 

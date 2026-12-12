@@ -145,7 +145,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                 EpisodeTile(
                                     art = ItemFormat.landscape(api, ep),
                                     title = listOfNotNull(ep.indexNumber?.let { "$it." }, ep.name).joinToString(" "),
-                                    meta = ItemFormat.runtime(ep.runTimeTicks),
+                                    meta = ItemFormat.remaining(ep) ?: ItemFormat.runtime(ep.runTimeTicks),
                                     overview = ep.overview,
                                     progress = ItemFormat.progress(ep),
                                     played = ItemFormat.played(ep),
@@ -255,7 +255,10 @@ private fun Header(
     Column(modifier.fillMaxWidth().height(500.dp).padding(start = Dimens.ScreenPadding, top = 56.dp)) {
         TitleArt(api, title, height = 104.dp)
         Spacer(Modifier.height(14.dp))
-        MetaLine(ItemFormat.metaParts(title), ItemFormat.badges(badgeSource))
+        MetaLine(
+            ItemFormat.metaParts(title), ItemFormat.badges(badgeSource),
+            critic = ItemFormat.criticScore(title), ageRating = ItemFormat.ageRating(title),
+        )
         title.genres?.takeIf { it.isNotEmpty() }?.let {
             Spacer(Modifier.height(4.dp))
             Text(it.take(3).joinToString("  ·  "), style = EmberfinType.meta, color = Emberfin.colors.muted)

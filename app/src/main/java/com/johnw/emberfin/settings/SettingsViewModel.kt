@@ -67,7 +67,8 @@ object SettingsOptions {
     fun bitrateLabel(bps: Int) = label(bitrates, bps) { "${it / 1_000_000.0} Mbps" }
 }
 
-data class ServerLine(val name: String, val version: String?, val url: String)
+/** What About shows of the server: its name and version. Never its address, so Settings is safe to screenshot. */
+data class ServerLine(val name: String, val version: String?)
 
 class SettingsViewModel(
     private val store: SettingsStore,
@@ -79,14 +80,18 @@ class SettingsViewModel(
     val settings: StateFlow<AppSettings> = store.settings(account.key)
         .stateIn(viewModelScope, SharingStarted.Eagerly, store.snapshot(account.key))
     val appVersion: String = BuildConfig.VERSION_NAME
+    val appBuild: String = AboutFormat.build(BuildConfig.VERSION_CODE, BuildConfig.BUILD_TYPE)
 
-    private val _server = MutableStateFlow(ServerLine(account.serverName, null, account.serverUrl))
+    private val _server = MutableStateFlow(ServerLine(account.serverName, null))
     val server: StateFlow<ServerLine> = _server.asStateFlow()
 
     init {
         viewModelScope.launch {
-            val v = withContext(Dispatchers.IO) { runCatching { session.api.systemApi.getPublicSystemInfo().content.version }.getOrNull() }
-            _server.value = _server.value.copy(version = v)
+            val info = withContext(Dispatchers.IO) { runCatching { session.api.systemApi.getPublicSystemInfo().content }.getOrNull() }
+            _server.value = ServerLine(
+                name = info?.serverName?.takeIf { it.isNotBlank() } ?: account.serverName,
+                version = info?.version,
+            )
         }
     }
 

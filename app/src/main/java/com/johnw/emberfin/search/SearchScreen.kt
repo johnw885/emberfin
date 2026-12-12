@@ -287,7 +287,7 @@ private fun Results(
             items(state.episodes, key = { "e" + it.id }, span = { GridItemSpan(2) }) { item ->
                 LandscapeTile(
                     art = ItemFormat.landscape(api, item), title = ItemFormat.title(item),
-                    subtitle = ItemFormat.episodeLine(item), progress = ItemFormat.progress(item),
+                    subtitle = ItemFormat.tileLine(item), progress = ItemFormat.progress(item),
                     width = PosterWidth * 2 + Dimens.TileGap,
                     onClick = { open(item) },
                     modifier = Modifier.restoreFocus(item, vm, restore),
