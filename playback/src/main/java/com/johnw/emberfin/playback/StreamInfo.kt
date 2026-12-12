@@ -47,6 +47,7 @@ data class StreamFacts(
 )
 
 /** The stream info panel's rows (label to value). Pure. */
+@OptIn(UnstableApi::class)
 object StreamInfoText {
     fun rows(f: StreamFacts): List<Pair<String, String>> = buildList {
         add("Play method" to method(f))
