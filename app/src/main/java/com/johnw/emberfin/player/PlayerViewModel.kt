@@ -242,8 +242,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                 )
                 val (title, subtitle) = titles(item)
                 // In a SyncPlay group the item waits, paused, until the whole group is ready.
-                controller.load(plan, start, title, subtitle, playWhenReady = !syncPlay.inGroup)
-                syncBridge.onItemLoaded()
+                syncBridge.load { inGroup -> controller.load(plan, start, title, subtitle, playWhenReady = !inGroup) }
                 _state.update {
                     it.copy(
                         title = title,

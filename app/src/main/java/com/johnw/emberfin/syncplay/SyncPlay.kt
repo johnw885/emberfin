@@ -22,8 +22,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.sdk.api.client.extensions.syncPlayApi
 import org.jellyfin.sdk.api.client.extensions.systemApi
-import org.jellyfin.sdk.api.sockets.SocketApiState
-import org.jellyfin.sdk.api.sockets.subscribe
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BufferRequestDto
 import org.jellyfin.sdk.model.api.GroupInfoDto
@@ -94,9 +92,13 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
         return io { s.api.syncPlayApi.syncPlayGetGroups().content }
     }
 
-    suspend fun join(groupId: UUID) = enter { s -> s.api.syncPlayApi.syncPlayJoinGroup(JoinGroupRequestDto(groupId)) }
+    suspend fun join(groupId: UUID) = enter(match = { it.groupId == groupId }) { s ->
+        s.api.syncPlayApi.syncPlayJoinGroup(JoinGroupRequestDto(groupId))
+    }
 
-    suspend fun create(name: String) = enter { s -> s.api.syncPlayApi.syncPlayCreateGroup(NewGroupRequestDto(name)) }
+    suspend fun create(name: String) = enter(match = { it.groupName == name }) { s ->
+        s.api.syncPlayApi.syncPlayCreateGroup(NewGroupRequestDto(name))
+    }
 
     suspend fun leave() {
         val s = groupSession ?: sessions.current.value
@@ -122,33 +124,53 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
 
     fun buffering(positionMs: Long, playing: Boolean) = send { s ->
         val item = playlistItemId ?: return@send
-        s.api.syncPlayApi.syncPlayBuffering(BufferRequestDto(SyncClock.utc(serverNow()), positionMs * TICKS_PER_MS, playing, item))
+        s.api.syncPlayApi.syncPlayBuffering(BufferRequestDto(SyncClock.sdkTime(serverNow()), positionMs * TICKS_PER_MS, playing, item))
     }
 
     fun ready(positionMs: Long, playing: Boolean) = send { s ->
         val item = playlistItemId ?: return@send
-        s.api.syncPlayApi.syncPlayReady(ReadyRequestDto(SyncClock.utc(serverNow()), positionMs * TICKS_PER_MS, playing, item))
+        s.api.syncPlayApi.syncPlayReady(ReadyRequestDto(SyncClock.sdkTime(serverNow()), positionMs * TICKS_PER_MS, playing, item))
     }
 
     fun serverNow(): Long = System.currentTimeMillis() + offsetMs
 
-    private suspend fun enter(call: suspend (ActiveSession) -> Unit) {
+    /**
+     * The group normally arrives as a GroupJoined update; if that's missed, [match] picks it from
+     * the server's group list (newest first), so the button still says we're in it.
+     */
+    private suspend fun enter(match: (GroupInfoDto) -> Boolean, call: suspend (ActiveSession) -> Unit) {
         val s = sessions.current.value ?: error("No active profile")
         if (inGroup) leave()
         groupSession = s
         listen(s)
         syncClock(s)
         io { call(s) }
+        if (withTimeoutOrNull(JOIN_WAIT_MS) { group.first { it != null } } == null) {
+            val found = io { s.api.syncPlayApi.syncPlayGetGroups().content }
+                .filter { match(it) && s.account.userName in it.participants }
+                .maxByOrNull { it.lastUpdatedAt }
+                ?: error("The server didn't confirm the group")
+            Log.w(TAG, "No GroupJoined update; took the group from the server's list")
+            _group.value = SyncGroup(found.groupId, found.groupName, found.participants)
+        }
     }
 
     /** Subscribes to the group's messages; waits (briefly) for the socket so the join's answer isn't missed. */
     private suspend fun listen(s: ActiveSession) {
         listenJob?.cancel()
-        val socket = s.api.webSocket
+        val socket = SyncPlaySocket()
+        val baseUrl = s.api.baseUrl ?: error("No server address")
         listenJob = scope.launch {
             coroutineScope {
-                launch { socket.subscribe<SyncPlayGroupUpdateMessage>().collect { m -> m.data?.let(::onUpdate) } }
-                launch { socket.subscribe<SyncPlayCommandMessage>().collect { m -> m.data?.let { Log.i(TAG, "Command ${it.command}"); _commands.emit(it) } } }
+                launch {
+                    socket.messages(baseUrl, sessions.authorizationHeader()).collect { m ->
+                        when (m) {
+                            is SyncPlayGroupUpdateMessage -> m.data?.let(::onUpdate)
+                            is SyncPlayCommandMessage -> m.data?.let { Log.i(TAG, "Command ${it.command}"); _commands.emit(it) }
+                            else -> Unit
+                        }
+                    }
+                }
                 launch {
                     while (true) {
                         delay(CLOCK_SYNC_MS)
@@ -157,17 +179,23 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
                 }
             }
         }
-        withTimeoutOrNull(SOCKET_WAIT_MS) { socket.state.first { it is SocketApiState.Connected } }
-        delay(SUBSCRIBE_SETTLE_MS)
+        withTimeoutOrNull(SOCKET_WAIT_MS) { socket.opened.await() }
     }
 
     private fun onUpdate(update: GroupUpdate) {
         Log.i(TAG, "Group update ${update.type}")
         when (update) {
-            is SyncPlayGroupJoinedUpdate -> update.data.let { _group.value = SyncGroup(it.groupId, it.groupName, it.participants) }
+            is SyncPlayGroupJoinedUpdate -> {
+                update.data.let { _group.value = SyncGroup(it.groupId, it.groupName, it.participants) }
+                groupSession?.let { s -> scope.launch { runCatching { syncClock(s) } } }
+            }
             is SyncPlayUserJoinedUpdate -> _group.value = _group.value?.let { g -> g.copy(participants = g.participants + update.data) }
             is SyncPlayUserLeftUpdate -> _group.value = _group.value?.let { g -> g.copy(participants = g.participants - update.data) }
-            is SyncPlayGroupLeftUpdate, is SyncPlayNotInGroupUpdate, is SyncPlayGroupDoesNotExistUpdate -> clear()
+            // Switching groups sends GroupLeft for the old one first: only the current group ends here.
+            is SyncPlayGroupLeftUpdate -> if (update.groupId == _group.value?.id) endGroup()
+            is SyncPlayGroupDoesNotExistUpdate -> endGroup()
+            // Also the answer to a request sent before the join went through: only a group we're in ends.
+            is SyncPlayNotInGroupUpdate -> if (inGroup) endGroup()
             is SyncPlayLibraryAccessDeniedUpdate -> Log.w(TAG, "The group plays something this profile can't see")
             is SyncPlayPlayQueueUpdate -> {
                 val q = update.data
@@ -180,9 +208,14 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
         }
     }
 
-    private fun clear() {
+    /** The server ended our membership. The listener stays: an update for the next group may already be on its way. */
+    private fun endGroup() {
         _group.value = null
         playlistItemId = null
+    }
+
+    private fun clear() {
+        endGroup()
         groupSession = null
         listenJob?.cancel()
         listenJob = null
@@ -203,7 +236,8 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
         val best = SyncClock.best(samples) ?: return
         offsetMs = best.offsetMs
         Log.i(TAG, "Clock offset ${best.offsetMs} ms, round trip ${best.roundTripMs} ms")
-        if (inGroup || groupSession != null) runCatching { io { s.api.syncPlayApi.syncPlayPing(PingRequestDto(best.roundTripMs.coerceAtLeast(0))) } }
+        // Only in a group: before the join, the server answers a ping with NotInGroup.
+        if (inGroup) runCatching { io { s.api.syncPlayApi.syncPlayPing(PingRequestDto(best.roundTripMs.coerceAtLeast(0))) } }
     }
 
     private fun send(call: suspend (ActiveSession) -> Unit) {
@@ -224,7 +258,7 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
         const val CLOCK_SAMPLES = 4
         const val CLOCK_SYNC_MS = 60_000L
         const val SOCKET_WAIT_MS = 5_000L
-        const val SUBSCRIBE_SETTLE_MS = 300L
+        const val JOIN_WAIT_MS = 3_000L
         val QUEUE_SWITCHES = setOf(
             PlayQueueUpdateReason.NEW_PLAYLIST, PlayQueueUpdateReason.SET_CURRENT_ITEM,
             PlayQueueUpdateReason.NEXT_ITEM, PlayQueueUpdateReason.PREVIOUS_ITEM,

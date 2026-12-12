@@ -22,9 +22,11 @@ class SyncPlayLogicTest {
         assertEquals(null, SyncClock.best(emptyList()))
     }
 
-    @Test fun utcRoundTrip() {
-        val t = LocalDateTime.of(2026, 12, 12, 20, 15, 30, 123_000_000)
-        assertEquals(t, SyncClock.utc(SyncClock.epochMs(t)))
+    @Test fun sdkTimesAreLocal() {
+        val ny = java.time.ZoneId.of("America/New_York")
+        val t = LocalDateTime.of(2026, 12, 12, 14, 15, 30, 123_000_000)
+        assertEquals(java.time.Instant.parse("2026-12-12T19:15:30.123Z").toEpochMilli(), SyncClock.epochMs(t, ny))
+        assertEquals(t, SyncClock.sdkTime(SyncClock.epochMs(t, ny), ny))
     }
 
     @Test fun unpauseInTheFutureWaits() {
@@ -41,6 +43,11 @@ class SyncPlayLogicTest {
         assertEquals(SyncAction.Pause(250, 30_000), SyncCommands.plan(SendCommandType.PAUSE, 9_250, 300_000_000L, 9_000, 0))
         assertEquals(SyncAction.Seek(90_000), SyncCommands.plan(SendCommandType.SEEK, 0, 900_000_000L, 9_000, 0))
         assertEquals(SyncAction.Stop, SyncCommands.plan(SendCommandType.STOP, 0, null, 9_000, 0))
+    }
+
+    @Test fun socketUrl() {
+        assertEquals("ws://tv.example:8096/socket", SyncPlaySocket.socketUrl("http://tv.example:8096/"))
+        assertEquals("wss://example.org/jellyfin/socket", SyncPlaySocket.socketUrl("https://example.org/jellyfin"))
     }
 
     @Test fun drift() {

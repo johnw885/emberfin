@@ -1,5 +1,6 @@
 package com.johnw.emberfin.syncplay
 
+import android.util.Log
 import androidx.media3.common.Player
 import com.johnw.emberfin.playback.PlaybackController
 import kotlinx.coroutines.CoroutineScope
@@ -31,8 +32,15 @@ class SyncPlayBridge(
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!sync.inGroup || reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) return
             if (playWhenReady == expectedPlaying) return
-            expectedPlaying = playWhenReady
-            if (playWhenReady) sync.requestUnpause() else sync.requestPause()
+            Log.i(TAG, "Ours: ${if (playWhenReady) "play" else "pause"}")
+            if (playWhenReady) {
+                // Everyone starts together at the group's time, this TV too: stay paused until the group's Unpause.
+                pause()
+                sync.requestUnpause()
+            } else {
+                expectedPlaying = false
+                sync.requestPause()
+            }
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -40,6 +48,7 @@ class SyncPlayBridge(
             val expected = expectedSeekMs
             expectedSeekMs = null
             if (expected != null && !SyncCommands.needsSeek(newPosition.positionMs, expected, SEEK_ECHO_MS)) return
+            Log.i(TAG, "Ours: seek to ${newPosition.positionMs} ms")
             sync.requestSeek(newPosition.positionMs)
         }
 
@@ -57,11 +66,15 @@ class SyncPlayBridge(
         scope.launch { sync.commands.collect(::apply) }
     }
 
-    /** A new item was loaded (paused) for the group: tell the group once it can play. */
-    fun onItemLoaded() {
-        if (!sync.inGroup) return
-        expectedPlaying = false
-        awaitReady()
+    /**
+     * Loads a new item through [block] (told whether we're in a group: then it loads paused) and,
+     * in a group, tells the group once it can play. The paused load is ours, not a pause to send.
+     */
+    fun load(block: (inGroup: Boolean) -> Unit) {
+        val inGroup = sync.inGroup
+        if (inGroup) expectedPlaying = false
+        block(inGroup)
+        if (inGroup) awaitReady()
     }
 
     fun release() {
@@ -73,6 +86,7 @@ class SyncPlayBridge(
     private fun apply(command: SendCommand) {
         val action = SyncCommands.plan(command.command, SyncClock.epochMs(command.`when`), command.positionTicks, System.currentTimeMillis(), sync.offsetMs)
         scheduled?.cancel()
+        Log.i(TAG, "Group: $action")
         when (action) {
             is SyncAction.Play -> {
                 if (SyncCommands.needsSeek(player.currentPosition, action.positionMs)) seek(action.positionMs)
@@ -98,6 +112,7 @@ class SyncPlayBridge(
         readyWatch = scope.launch {
             delay(READY_POLL_MS)
             while (isActive && player.playbackState != Player.STATE_READY) delay(READY_POLL_MS)
+            Log.i(TAG, "Ready at ${player.currentPosition} ms, playing=${player.playWhenReady}")
             sync.ready(player.currentPosition, player.playWhenReady)
         }
     }
@@ -118,6 +133,7 @@ class SyncPlayBridge(
     }
 
     private companion object {
+        const val TAG = "SyncPlayBridge"
         const val READY_POLL_MS = 250L
         const val SEEK_ECHO_MS = 1_500L
         const val PAUSE_TOLERANCE_MS = 500L

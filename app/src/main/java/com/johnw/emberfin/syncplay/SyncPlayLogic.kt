@@ -2,7 +2,8 @@ package com.johnw.emberfin.syncplay
 
 import org.jellyfin.sdk.model.api.SendCommandType
 import java.time.LocalDateTime
-import java.time.ZoneOffset
+import java.time.Instant
+import java.time.ZoneId
 
 /** One `GET /GetUtcTime` round trip: local send/receive and the server's receive/send, all epoch ms. */
 data class ClockSample(val sentMs: Long, val serverReceivedMs: Long, val serverSentMs: Long, val receivedMs: Long) {
@@ -12,13 +13,16 @@ data class ClockSample(val sentMs: Long, val serverReceivedMs: Long, val serverS
     val offsetMs: Long get() = ((serverReceivedMs - sentMs) + (serverSentMs - receivedMs)) / 2
 }
 
-/** The server clock as seen from here. Pure, so it's unit-tested. */
+/**
+ * The server clock as seen from here. Pure, so it's unit-tested. The SDK hands dates over (and
+ * sends them) as local date-times in the device's zone, so conversions go through [ZoneId.systemDefault].
+ */
 object SyncClock {
     /** The sample with the shortest round trip is the most trustworthy. */
     fun best(samples: List<ClockSample>): ClockSample? = samples.minByOrNull { it.roundTripMs }
 
-    fun epochMs(t: LocalDateTime): Long = t.toInstant(ZoneOffset.UTC).toEpochMilli()
-    fun utc(epochMs: Long): LocalDateTime = LocalDateTime.ofEpochSecond(Math.floorDiv(epochMs, 1000L), (Math.floorMod(epochMs, 1000L) * 1_000_000).toInt(), ZoneOffset.UTC)
+    fun epochMs(t: LocalDateTime, zone: ZoneId = ZoneId.systemDefault()): Long = t.atZone(zone).toInstant().toEpochMilli()
+    fun sdkTime(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMs), zone)
 }
 
 /** What the player does for one group command. */
