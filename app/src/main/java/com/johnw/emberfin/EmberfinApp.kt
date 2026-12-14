@@ -8,11 +8,16 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
+import com.johnw.emberfin.data.ApiHealth
 import com.johnw.emberfin.data.JellyfinClientFactory
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.data.SharedHttp
+import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.player.SeriesTracks
+import com.johnw.emberfin.remote.RemoteControl
 import com.johnw.emberfin.settings.SettingsStore
+import com.johnw.emberfin.syncplay.SyncPlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import org.koin.android.ext.android.inject
@@ -28,10 +33,11 @@ class EmberfinApp : Application(), SingletonImageLoader.Factory {
     val sessions: SessionManager by inject()
     val library: LibraryRepository by inject()
     val settings: SettingsStore by inject()
-    val seriesTracks: com.johnw.emberfin.player.SeriesTracks by inject()
-    val remote: com.johnw.emberfin.remote.RemoteControl by inject()
-    val userData: com.johnw.emberfin.data.UserDataVersion by inject()
-    val health: com.johnw.emberfin.data.ApiHealth by inject()
+    val seriesTracks: SeriesTracks by inject()
+    val remote: RemoteControl by inject()
+    val userData: UserDataVersion by inject()
+    val health: ApiHealth by inject()
+    val syncPlay: SyncPlay by inject()
 
     override fun onCreate() {
         super.onCreate()

@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -23,12 +25,16 @@ import com.johnw.emberfin.player.PlayerScreen
 import com.johnw.emberfin.profiles.AddProfileScreen
 import com.johnw.emberfin.profiles.ProfilesScreen
 import com.johnw.emberfin.shell.MainScreen
+import com.johnw.emberfin.search.DeepLink
 import com.johnw.emberfin.search.SearchScreen
 import com.johnw.emberfin.settings.LicensesScreen
 import com.johnw.emberfin.settings.SettingsScreen
+import com.johnw.emberfin.syncplay.SyncPlay
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.Wordmark
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import org.koin.compose.koinInject
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -36,9 +42,7 @@ import com.johnw.emberfin.remote.RemoteControl
 import org.jellyfin.sdk.model.api.PlayCommand
 
 /** What screens can ask the app to do. Kept small so screens don't know about routes. */
-class AppNavigator(private val nav: NavHostController, private val preview: PreviewPlayer? = null) {
-    private val syncPlay: com.johnw.emberfin.syncplay.SyncPlay by org.koin.java.KoinJavaComponent.inject(com.johnw.emberfin.syncplay.SyncPlay::class.java)
-
+class AppNavigator(private val nav: NavHostController, private val syncPlay: SyncPlay, private val preview: PreviewPlayer? = null) {
     fun details(itemId: String) = nav.navigate(DetailsRoute(itemId))
     fun person(personId: String) = nav.navigate(PersonRoute(personId))
     fun play(itemId: String, startMs: Long = PlayerArgs.RESUME) {
@@ -70,11 +74,12 @@ class AppNavigator(private val nav: NavHostController, private val preview: Prev
 fun EmberfinNavHost(
     nav: NavHostController,
     debugPlay: Flow<PlayerRoute>,
-    deepLinks: Flow<com.johnw.emberfin.search.DeepLink> = kotlinx.coroutines.flow.emptyFlow(),
+    deepLinks: Flow<DeepLink> = emptyFlow(),
 ) {
     val sessions: SessionManager = koinInject()
     val preview: PreviewPlayer = koinInject()
-    val app = androidx.compose.runtime.remember(nav) { AppNavigator(nav, preview) }
+    val syncPlay: SyncPlay = koinInject()
+    val app = remember(nav) { AppNavigator(nav, syncPlay, preview) }
 
     // The server stopped accepting this profile's sign-in (token revoked or expired): sign in again.
     LaunchedEffect(Unit) {
@@ -116,7 +121,7 @@ fun EmberfinNavHost(
     LaunchedEffect(Unit) {
         debugPlay.collect { route ->
             sessions.current.first { it != null }
-            kotlinx.coroutines.delay(400) // let the start screen hand over to Main first
+            delay(400) // let the start screen hand over to Main first
             preview.release()
             val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
             nav.navigate(route) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
@@ -124,7 +129,6 @@ fun EmberfinNavHost(
     }
 
     // SyncPlay: the group switched to a title (someone pressed Play, or we joined mid-film).
-    val syncPlay: com.johnw.emberfin.syncplay.SyncPlay = koinInject()
     LaunchedEffect(Unit) {
         syncPlay.queue.collect { start ->
             if (sessions.current.value == null) return@collect
@@ -140,12 +144,12 @@ fun EmberfinNavHost(
     LaunchedEffect(Unit) {
         deepLinks.collect { link ->
             sessions.current.first { it != null }
-            kotlinx.coroutines.delay(400) // let the start screen hand over to Main first
+            delay(400) // let the start screen hand over to Main first
             preview.release()
             when (link) {
-                is com.johnw.emberfin.search.DeepLink.Details -> nav.navigate(DetailsRoute(link.itemId))
-                is com.johnw.emberfin.search.DeepLink.Search -> nav.navigate(VoiceSearchRoute(link.query))
-                is com.johnw.emberfin.search.DeepLink.Play -> {
+                is DeepLink.Details -> nav.navigate(DetailsRoute(link.itemId))
+                is DeepLink.Search -> nav.navigate(VoiceSearchRoute(link.query))
+                is DeepLink.Play -> {
                     val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
                     nav.navigate(PlayerRoute(link.itemId, PlayerArgs.RESUME)) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
                 }
@@ -156,7 +160,7 @@ fun EmberfinNavHost(
     NavHost(
         navController = nav,
         startDestination = StartRoute,
-        modifier = Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF0E0F11)),
+        modifier = Modifier.fillMaxSize().background(Color(0xFF0E0F11)),
         enterTransition = { fadeIn(tween(220)) },
         exitTransition = { fadeOut(tween(160)) },
         popEnterTransition = { fadeIn(tween(220)) },

@@ -15,7 +15,9 @@ import com.johnw.emberfin.data.CollectionGrouping
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.Recommendations
 import com.johnw.emberfin.data.SessionManager
+import com.johnw.emberfin.data.ScreenCacheKeys
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.watchnext.WatchNext
 import kotlinx.coroutines.flow.first
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.isUnreachable
@@ -50,13 +52,13 @@ class HomeViewModel(
     private val cache: RowCache,
     private val sessions: SessionManager,
     versions: UserDataVersion,
+    private val watchNext: WatchNext,
 ) : BrowseViewModel(library, session, versions) {
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
     /** Kids mode (read on every refresh, so turning it on or off in Settings applies on return). */
     private var kids = false
-    private val cacheKey get() = com.johnw.emberfin.data.ScreenCacheKeys.home(session.account.key, kids)
-    private val watchNext: com.johnw.emberfin.watchnext.WatchNext by org.koin.java.KoinJavaComponent.inject(com.johnw.emberfin.watchnext.WatchNext::class.java)
+    private val cacheKey get() = ScreenCacheKeys.home(session.account.key, kids)
 
     init {
         viewModelScope.launch {

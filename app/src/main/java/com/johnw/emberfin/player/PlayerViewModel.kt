@@ -24,6 +24,7 @@ import com.johnw.emberfin.playback.StillWatchingPolicy
 import com.johnw.emberfin.playback.StreamPlan
 import com.johnw.emberfin.playback.TrackMemory
 import com.johnw.emberfin.playback.Trickplay
+import com.johnw.emberfin.syncplay.SyncPlayBridge
 import com.johnw.emberfin.ui.Art
 import com.johnw.emberfin.ui.ItemFormat
 import kotlinx.coroutines.CancellationException
@@ -129,9 +130,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     )
 
     val controller = PlaybackController(app, app.appScope, api, authorizationHeader, settings, this)
-    private val syncPlay: com.johnw.emberfin.syncplay.SyncPlay by org.koin.java.KoinJavaComponent.inject(com.johnw.emberfin.syncplay.SyncPlay::class.java)
+    private val syncPlay = app.syncPlay
     /** Follows the SyncPlay group while in one (a no-op otherwise). */
-    private val syncBridge = com.johnw.emberfin.syncplay.SyncPlayBridge(syncPlay, controller, viewModelScope) {
+    private val syncBridge = SyncPlayBridge(syncPlay, controller, viewModelScope) {
         _state.update { it.copy(finished = true) }
     }
 
