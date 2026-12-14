@@ -11,6 +11,7 @@ import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.search.DeepLinks
 import com.johnw.emberfin.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
@@ -77,7 +78,7 @@ class WatchNext(
     /** Reads the active profile's rows from the server and publishes them. */
     private suspend fun refresh() {
         val session = sessions.current.value ?: return
-        val entries = runCatching {
+        val entries = runCatchingCancellable {
             val resume = library.resume(session)
             val nextUp = library.nextUp(session)
             WatchNextPlanner.entries(resume, nextUp, System.currentTimeMillis(), { image(session, it) })
@@ -91,7 +92,7 @@ class WatchNext(
 
     private suspend fun publishSafely(entries: List<WatchNextEntry>) = lock.withLock {
         withContext(Dispatchers.IO) {
-            runCatching { apply(entries) }.onFailure { Log.w(TAG, "Watch Next update failed", it) }
+            runCatchingCancellable { apply(entries) }.onFailure { Log.w(TAG, "Watch Next update failed", it) }
         }
     }
 

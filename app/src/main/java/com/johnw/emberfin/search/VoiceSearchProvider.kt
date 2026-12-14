@@ -9,6 +9,7 @@ import android.net.Uri
 import android.util.Log
 import com.johnw.emberfin.EmberfinApp
 import com.johnw.emberfin.data.ImageUrls
+import com.johnw.emberfin.data.runCatchingCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -30,10 +31,10 @@ class VoiceSearchProvider : ContentProvider() {
         val app = context?.applicationContext as? EmberfinApp ?: return cursor
         val rows = runBlocking {
             withTimeoutOrNull(TIMEOUT_MS) {
-                runCatching {
+                runCatchingCancellable {
                     // Never restore(): that would activate a profile behind the UI's back. A PIN-locked
                     // profile's titles stay out of system search until someone unlocks it.
-                    val session = app.sessions.backgroundSession() ?: return@runCatching emptyList()
+                    val session = app.sessions.backgroundSession() ?: return@runCatchingCancellable emptyList()
                     val items = app.library.search(session, term, limit = limit * 2)
                     VoiceSearchRows.from(items, { ImageUrls.landscape(session.api, it)?.url ?: ImageUrls.poster(session.api, it)?.url }, limit)
                 }.onFailure { Log.w(TAG, "Search failed", it) }.getOrDefault(emptyList())

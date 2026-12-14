@@ -1,5 +1,6 @@
 package com.johnw.emberfin.playback
 
+import com.johnw.emberfin.data.runCatchingCancellable
 import android.util.Log
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -154,7 +155,7 @@ class ProgressReporter(private val api: ApiClient, private val plan: StreamPlan,
 
     /** Runs on the queue's IO thread already. */
     private suspend fun report(what: String, block: suspend () -> Unit) {
-        runCatching { block() }.onFailure { Log.w(TAG, "Playback $what report failed", it) }
+        runCatchingCancellable { block() }.onFailure { Log.w(TAG, "Playback $what report failed", it) }
     }
 
     companion object {
