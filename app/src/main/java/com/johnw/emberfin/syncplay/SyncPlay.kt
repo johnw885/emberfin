@@ -80,6 +80,8 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
 
     private var groupSession: ActiveSession? = null
     private var listenJob: Job? = null
+    /** The socket [listenJob] reads, so a stale listener's failure can't end a newer group. */
+    @Volatile private var listenSocket: SyncPlaySocket? = null
 
     init {
         scope.launch {
@@ -165,16 +167,24 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
     private suspend fun listen(s: ActiveSession) {
         listenJob?.cancel()
         val socket = SyncPlaySocket()
+        listenSocket = socket
         val baseUrl = s.api.baseUrl ?: error("No server address")
         listenJob = scope.launch {
             coroutineScope {
                 launch {
-                    socket.messages(baseUrl, sessions.authorizationHeader()).collect { m ->
-                        when (m) {
-                            is SyncPlayGroupUpdateMessage -> m.data?.let(::onUpdate)
-                            is SyncPlayCommandMessage -> m.data?.let { Log.i(TAG, "Command ${it.command}"); _commands.emit(it) }
-                            else -> Unit
+                    try {
+                        socket.messages(baseUrl, sessions.authorizationHeader()).collect { m ->
+                            when (m) {
+                                is SyncPlayGroupUpdateMessage -> m.data?.let(::onUpdate)
+                                is SyncPlayCommandMessage -> m.data?.let { Log.i(TAG, "Command ${it.command}"); _commands.emit(it) }
+                                else -> Unit
+                            }
                         }
+                    } catch (e: SocketRejected) {
+                        // Without the socket the group's commands never arrive: end the group rather than
+                        // stay in it deaf (the others would wait for a Ready that never comes).
+                        Log.w(TAG, "Server refused the SyncPlay socket (HTTP ${e.code}); ending the group")
+                        if (listenSocket === socket) onSocketRejected()
                     }
                 }
                 launch {
@@ -223,8 +233,18 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
     private fun clear() {
         endGroup()
         groupSession = null
+        listenSocket = null
         listenJob?.cancel()
         listenJob = null
+    }
+
+    /** Ends the group after the server refused our socket; tells the server we left, if it still listens. */
+    private fun onSocketRejected() {
+        val s = groupSession
+        clear()
+        if (s != null) scope.launch {
+            runCatching { io { s.api.syncPlayApi.syncPlayLeaveGroup() } }.onFailure { Log.w(TAG, "Leave after refused socket failed", it) }
+        }
     }
 
     /** A few `GetUtcTime` round trips; keeps the fastest one's offset and tells the group our latency. */
