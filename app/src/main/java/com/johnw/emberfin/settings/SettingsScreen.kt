@@ -114,6 +114,14 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     pick("Match the video's frame rate", SettingsOptions.frameRates, s.frameRateMode) { a, v -> a.copy(frameRateMode = v) }
                 }
             }
+            item {
+                SettingRow(
+                    "Show in Google TV's Continue watching", onOff(s.watchNext),
+                    hint = "Google TV only shows partner apps there",
+                ) {
+                    vm.update { it.copy(watchNext = !it.watchNext) }
+                }
+            }
 
             // Everything below is this profile's own (see AppSettings).
             section("${vm.account.userName.ifBlank { "This profile" }}'s settings")

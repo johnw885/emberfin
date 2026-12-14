@@ -28,7 +28,7 @@ import org.jellyfin.sdk.model.api.MediaSegmentType
 /**
  * Every user setting, as one profile sees it. No secrets, so DataStore `emberfin_settings` may be
  * backed up. Two kinds of field:
- * - **This TV** ([maxBitrate], [preferAtmos], [frameRateMode]): about the TV, the network and the
+ * - **This TV** ([maxBitrate], [preferAtmos], [frameRateMode], [watchNext]): about the TV, the network and the
  *   sound system, so one value for everybody, stored under the plain key.
  * - **Per profile** (the rest, see [Keys.PROFILE]): taste. Stored under `p/<profile key>/<key>`
  *   and, until a profile changes one, falling back to the plain key (the value from before
@@ -39,6 +39,8 @@ data class AppSettings(
     val maxBitrate: Int = PlaybackSettings.DEFAULT_MAX_BITRATE,
     val preferAtmos: Boolean = true,
     val frameRateMode: FrameRateMode = FrameRateMode.SEAMLESS,
+    /** Publish Continue Watching / Next Up to Google TV's "Continue watching" row (Google TV shows only partner apps there). */
+    val watchNext: Boolean = false,
     // Per profile
     val segmentActions: Map<MediaSegmentType, SegmentAction> = PlaybackSettings.DEFAULT_SEGMENT_ACTIONS,
     val autoplayNext: Boolean = true,
@@ -73,6 +75,7 @@ data class AppSettings(
                 maxBitrate = p[Keys.MAX_BITRATE]?.takeIf { it > 0 } ?: d.maxBitrate,
                 preferAtmos = p[Keys.PREFER_ATMOS] ?: d.preferAtmos,
                 frameRateMode = p[Keys.FRAME_RATE]?.let { v -> FrameRateMode.entries.firstOrNull { it.name == v } } ?: d.frameRateMode,
+                watchNext = p[Keys.WATCH_NEXT] ?: d.watchNext,
                 segmentActions = SEGMENT_TYPES.associateWith { type ->
                     mine(Keys.segment(type))?.let { v -> SegmentAction.entries.firstOrNull { it.name == v } } ?: d.segmentActions[type] ?: SegmentAction.IGNORE
                 },
@@ -99,6 +102,7 @@ data class AppSettings(
             p[Keys.MAX_BITRATE] = s.maxBitrate
             p[Keys.PREFER_ATMOS] = s.preferAtmos
             p[Keys.FRAME_RATE] = s.frameRateMode.name
+            p[Keys.WATCH_NEXT] = s.watchNext
             s.segmentActions.forEach { (type, action) -> mine(Keys.segment(type), action.name, before.segmentActions[type]?.name) }
             mine(Keys.AUTOPLAY_NEXT, s.autoplayNext, before.autoplayNext)
             mine(Keys.STILL_WATCHING, s.stillWatching, before.stillWatching)
@@ -114,6 +118,7 @@ data class AppSettings(
         val MAX_BITRATE = intPreferencesKey("max_bitrate")
         val PREFER_ATMOS = booleanPreferencesKey("prefer_atmos")
         val FRAME_RATE = stringPreferencesKey("frame_rate_mode")
+        val WATCH_NEXT = booleanPreferencesKey("watch_next")
         val AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
         val STILL_WATCHING = booleanPreferencesKey("still_watching")
         val SUBTITLE_SCALE = floatPreferencesKey("subtitle_scale")
@@ -122,7 +127,7 @@ data class AppSettings(
         val THEME_MUSIC = booleanPreferencesKey("theme_music")
         fun segment(type: MediaSegmentType) = stringPreferencesKey("segment_${type.name.lowercase()}")
 
-        /** The per-profile keys (the TV-wide ones are the other three). */
+        /** The per-profile keys (the TV-wide ones are the other four). */
         val PROFILE: List<Preferences.Key<*>> =
             listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC) + SEGMENT_TYPES.map(::segment)
 

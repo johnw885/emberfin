@@ -27,6 +27,14 @@ class AppSettingsTest {
         assertEquals(s, AppSettings.read(p))
     }
 
+    @Test fun `Watch Next is off by default and shared by every profile`() {
+        assertEquals(false, AppSettings.read(mutablePreferencesOf()).watchNext)
+        val p = mutablePreferencesOf()
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").copy(watchNext = true), "srv/alice")
+        assertEquals(true, AppSettings.read(p, "srv/bob").watchNext)
+        assertEquals(true, p[AppSettings.Keys.WATCH_NEXT])
+    }
+
     @Test fun `the old SharedPreferences cap carries over by key name`() {
         val p = mutablePreferencesOf(AppSettings.Keys.MAX_BITRATE to 4_000_000)
         assertEquals(4_000_000, AppSettings.read(p).maxBitrate)
