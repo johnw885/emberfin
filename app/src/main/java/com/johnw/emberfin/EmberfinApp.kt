@@ -5,11 +5,13 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
 import com.johnw.emberfin.data.JellyfinClientFactory
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.SessionManager
+import com.johnw.emberfin.data.SharedHttp
 import com.johnw.emberfin.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +31,7 @@ class EmberfinApp : Application(), SingletonImageLoader.Factory {
     val seriesTracks: com.johnw.emberfin.player.SeriesTracks by inject()
     val remote: com.johnw.emberfin.remote.RemoteControl by inject()
     val userData: com.johnw.emberfin.data.UserDataVersion by inject()
+    val health: com.johnw.emberfin.data.ApiHealth by inject()
 
     override fun onCreate() {
         super.onCreate()
@@ -45,5 +48,7 @@ class EmberfinApp : Application(), SingletonImageLoader.Factory {
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.30).build() }
             .allowRgb565(true)
             .crossfade(180)
+            // Images share the app-wide OkHttp base (one connection pool with the SDK and ExoPlayer).
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { SharedHttp.base.newBuilder().build() })) }
             .build()
 }

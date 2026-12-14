@@ -40,11 +40,12 @@ fun appModule(app: EmberfinApp) = module {
     single { ApiHealth() }
     single { SessionStore(get()) }
     single { AccountStore(get()) }
-    single { SettingsStore(get()) }
+    // Created at start, so the settings file is read in the background straight away.
+    single(createdAtStart = true) { SettingsStore(get(), get()) }
     single { JellyfinClientFactory(get(), get(), BuildConfig.VERSION_NAME, get()) }
     single { ServerRepository(get()) }
     single { AuthRepository(get()) }
-    single { SessionManager(get(), get(), get(), get(), get()) }
+    single { SessionManager(get(), get(), get(), get(), get(), get<RowCache>()) }
     single { LibraryRepository() }
     single { UserDataVersion() }
     single { EmberfinDatabase.create(get()) }
@@ -52,6 +53,9 @@ fun appModule(app: EmberfinApp) = module {
     single { PreviewPlayer(get()) }
     single { SeriesTracks(get<EmberfinDatabase>().seriesTracks()) }
     single { RemoteControl(get(), get(), get()) }
+    single(createdAtStart = true) { com.johnw.emberfin.watchnext.WatchNext(get(), get(), get(), get(), get()) }
+    single { com.johnw.emberfin.details.ThemeMusic(get(), get(), get()) }
+    single { com.johnw.emberfin.syncplay.SyncPlay(get(), get(), get()) }
 
     viewModel { ProfilesViewModel(get(), get()) }
     viewModel { AddProfileViewModel(get(), get(), get()) }

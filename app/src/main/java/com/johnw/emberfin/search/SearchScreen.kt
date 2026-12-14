@@ -69,8 +69,10 @@ import org.koin.compose.viewmodel.koinViewModel
  * recognizer), results on the right. Typing on a real or adb keyboard works too.
  */
 @Composable
-fun SearchScreen(nav: AppNavigator, vm: SearchViewModel = koinViewModel()) {
+fun SearchScreen(nav: AppNavigator, initialQuery: String? = null, vm: SearchViewModel = koinViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    // Opened by Google TV with a query: search for it once (not again after coming back from Details).
+    LaunchedEffect(initialQuery) { if (initialQuery != null && state.query.isEmpty()) vm.setQuery(initialQuery.lowercase()) }
     val context = LocalContext.current
     BackHandler { nav.back() }
 
@@ -265,7 +267,7 @@ private fun Results(
                 progress = ItemFormat.progress(item), played = ItemFormat.played(item), showCaption = true,
                 width = PosterWidth,
                 onClick = { open(item) },
-                modifier = restoreModifier(item, vm, restore),
+                modifier = Modifier.restoreFocus(item, vm, restore),
             )
         }
         if (state.people.isNotEmpty()) {
@@ -276,7 +278,7 @@ private fun Results(
                     name = person.name.orEmpty(),
                     role = null,
                     onClick = { openPerson(person) },
-                    modifier = restoreModifier(person, vm, restore),
+                    modifier = Modifier.restoreFocus(person, vm, restore),
                 )
             }
         }
@@ -285,10 +287,10 @@ private fun Results(
             items(state.episodes, key = { "e" + it.id }, span = { GridItemSpan(2) }) { item ->
                 LandscapeTile(
                     art = ItemFormat.landscape(api, item), title = ItemFormat.title(item),
-                    subtitle = ItemFormat.episodeLine(item), progress = ItemFormat.progress(item),
+                    subtitle = ItemFormat.tileLine(item), progress = ItemFormat.progress(item),
                     width = PosterWidth * 2 + Dimens.TileGap,
                     onClick = { open(item) },
-                    modifier = restoreModifier(item, vm, restore),
+                    modifier = Modifier.restoreFocus(item, vm, restore),
                 )
             }
         }
@@ -301,8 +303,9 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.header(text: Str
     }
 }
 
-private fun restoreModifier(item: BaseItemDto, vm: SearchViewModel, restore: FocusRequester): Modifier =
-    (if (item.id.toString() == vm.lastResult) Modifier.focusRequester(restore) else Modifier)
+/** Remembers the focused result, and takes focus back to it when the screen returns. */
+private fun Modifier.restoreFocus(item: BaseItemDto, vm: SearchViewModel, restore: FocusRequester): Modifier =
+    (if (item.id.toString() == vm.lastResult) focusRequester(restore) else this)
         .onFocusChanged { if (it.isFocused) vm.lastResult = item.id.toString() }
 
 private const val COLUMNS = 5

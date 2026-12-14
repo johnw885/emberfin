@@ -1,5 +1,6 @@
 package com.johnw.emberfin.playback
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.media.MediaCodecInfo
@@ -14,6 +15,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 
 /** Reads [DeviceCapabilities] from MediaCodecList, the display's HDR types and the audio output. */
+// InlinedApi: the API-29 CodecProfileLevel constants (HDR10+/AV1 profiles, AVC levels 6–6.2) are
+// compile-time ints, only compared with what the decoder reports, so they're safe on API 28 too.
+@SuppressLint("InlinedApi")
 object AndroidDeviceCapabilities {
 
     @OptIn(UnstableApi::class)

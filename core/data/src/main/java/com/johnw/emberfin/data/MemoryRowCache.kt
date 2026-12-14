@@ -11,4 +11,5 @@ class MemoryRowCache : RowCache {
         map[key] = CachedScreen(billboard, rows, System.currentTimeMillis())
     }
     override suspend fun clear(prefix: String) { map.keys.removeAll { it.startsWith(prefix) } }
+    override suspend fun clearProfile(profileKey: String) { map.keys.removeAll { ScreenCacheKeys.belongsTo(it, profileKey) } }
 }

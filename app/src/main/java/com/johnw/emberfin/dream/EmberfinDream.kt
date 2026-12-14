@@ -19,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.createBitmap
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -122,9 +123,16 @@ class EmberfinDream : DreamService() {
                     continue
                 }
             }
+            var shown = 0
             for (item in items) {
-                if (show(session, item)) delay(SLIDE_MS)
+                if (show(session, item)) {
+                    shown++
+                    delay(SLIDE_MS)
+                }
             }
+            // No art loaded at all (image errors, server busy): wait before asking again, or this
+            // loop would query the server nonstop while the TV sits idle.
+            if (shown == 0) delay(60_000)
             items = emptyList() // A fresh random set each round.
         }
     }
@@ -187,7 +195,7 @@ class EmberfinDream : DreamService() {
     private fun shade(): Bitmap {
         val w = 192
         val h = 108
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bmp = createBitmap(w, h)
         val c = Canvas(bmp)
         val p = Paint().apply { isDither = true }
         val bg = EmberfinColors.Background.toArgb() and 0x00FFFFFF

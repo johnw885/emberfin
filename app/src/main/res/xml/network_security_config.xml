@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home servers are usually plain http on the LAN. -->
-<network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+<!-- Home servers are usually plain http on the LAN, at an address only the user knows, so
+     cleartext can't be limited to a list of domains (InsecureBaseConfiguration is on purpose). -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration" />
 </network-security-config>

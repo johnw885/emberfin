@@ -11,6 +11,7 @@ import android.view.SurfaceHolder
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -33,6 +34,7 @@ import androidx.media3.session.MediaSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +64,12 @@ class PlaybackController(
     interface Listener {
         fun onFatalError(error: PlaybackException, plan: StreamPlan, positionMs: Long)
         fun onEnded()
+
+        /**
+         * Play or pause from the remote's media keys, HDMI-CEC or Google TV (through the
+         * MediaSession). True = the screen handled it (Play on "Are you still watching?").
+         */
+        fun onSessionPlayPause(play: Boolean): Boolean = false
     }
 
     private val main = CoroutineScope(Dispatchers.Main)
@@ -87,7 +95,17 @@ class PlaybackController(
         .setSeekForwardIncrementMs(10_000)
         .build()
 
-    private val mediaSession: MediaSession = MediaSession.Builder(context, player)
+    /**
+     * What the MediaSession drives: the player, with play/pause going through [onSessionPlayPause]
+     * so media keys follow the screen's rules (the refresh-rate wait, "Are you still watching?").
+     */
+    private val sessionPlayer = object : ForwardingPlayer(player) {
+        override fun play() = onSessionPlayPause(play = true)
+        override fun pause() = onSessionPlayPause(play = false)
+        override fun setPlayWhenReady(playWhenReady: Boolean) = onSessionPlayPause(playWhenReady)
+    }
+
+    private val mediaSession: MediaSession = MediaSession.Builder(context, sessionPlayer)
         .setId("emberfin-${sessionCounter++}")
         .build()
 
@@ -106,6 +124,8 @@ class PlaybackController(
     private var tracksApplied = false
     private var progressJob: Job? = null
     private var released = false
+    /** The current stream's error came in its last seconds and the player treats it as the end. */
+    private var errorIsEnd = false
 
     private val frameRateMode = settings.frameRateMode
     private var videoFrameRate: Float? = null
@@ -147,6 +167,7 @@ class PlaybackController(
                 when (state) {
                     Player.STATE_READY -> if (!started) onStarted()
                     Player.STATE_ENDED -> listener.onEnded()
+                    Player.STATE_IDLE, Player.STATE_BUFFERING -> Unit
                 }
             }
 
@@ -252,9 +273,10 @@ class PlaybackController(
             DolbyVisionPolicy.decodeBaseLayerOnly(plan.streams.firstOrNull { it.type == MediaStreamType.VIDEO }?.videoRangeType)
         audioIndex = plan.audioStreamIndex
         subtitleIndex = plan.subtitleStreamIndex?.takeIf { it >= 0 }
-        reporter = ProgressReporter(api, plan)
+        reporter = ProgressReporter(api, plan, reportScope)
         started = false
         tracksApplied = false
+        errorIsEnd = false
         _cues.value = emptyList()
 
         val subtitles = plan.externalSubtitles.map { s ->
@@ -338,6 +360,17 @@ class PlaybackController(
         player.playWhenReady = !player.playWhenReady
     }
 
+    private fun onSessionPlayPause(play: Boolean) {
+        if (released) return
+        val handled = listener.onSessionPlayPause(play)
+        when (SessionPlayPolicy.decide(play, holdingForDisplay = displayHold != null, handledByScreen = handled)) {
+            SessionPlayAction.HANDLED, SessionPlayAction.KEEP_WAITING -> Unit
+            SessionPlayAction.CANCEL_HOLD -> endDisplayHold(resume = false)
+            SessionPlayAction.PLAY -> setPlaying(true)
+            SessionPlayAction.PAUSE -> setPlaying(false)
+        }
+    }
+
     fun setPlaying(playing: Boolean) {
         if (displayHold != null) endDisplayHold(resume = playing)
         if (playing && player.playbackState == Player.STATE_ENDED) player.seekTo(0)
@@ -352,9 +385,7 @@ class PlaybackController(
     private fun onStarted() {
         started = true
         val r = reporter ?: return
-        val pos = player.currentPosition
-        val paused = !player.playWhenReady
-        reportScope.launch { r.start(pos, paused) }
+        r.start(player.currentPosition, paused = !player.playWhenReady)
         progressJob?.cancel()
         progressJob = main.launch {
             while (isActive) {
@@ -367,11 +398,7 @@ class PlaybackController(
     private fun reportProgressNow() {
         val r = reporter ?: return
         if (!started || released) return
-        val pos = player.currentPosition
-        val paused = !player.isPlaying
-        val audio = audioIndex
-        val sub = subtitleIndex ?: -1
-        reportScope.launch { r.progress(pos, paused, audio, sub) }
+        r.progress(player.currentPosition, paused = !player.isPlaying, audioIndex = audioIndex, subtitleIndex = subtitleIndex ?: -1)
     }
 
     private fun finishReporting(failed: Boolean, onReported: () -> Unit = {}) {
@@ -379,14 +406,16 @@ class PlaybackController(
         val r = reporter ?: return
         reporter = null
         if (!started) return
-        val pos = player.currentPosition
-        reportScope.launch {
-            try {
-                r.stop(pos, failed)
-            } finally {
-                onReported()
-            }
-        }
+        r.stop(player.currentPosition, failed, onReported)
+    }
+
+    /**
+     * The player error that just came in was in the stream's last seconds and is being handled as
+     * its end: the final report then isn't marked failed (the server skips saving watched state
+     * and the resume point for a failed playback).
+     */
+    fun treatErrorAsEnd() {
+        errorIsEnd = true
     }
 
     /**
@@ -396,12 +425,13 @@ class PlaybackController(
      */
     fun release(onReported: () -> Unit = {}) {
         if (released) return
-        finishReporting(failed = player.playerError != null, onReported = onReported)
+        finishReporting(failed = player.playerError != null && !errorIsEnd, onReported = onReported)
         released = true
         endDisplayHold(resume = false)
         _displayMode.value = 0
         mediaSession.release()
         player.release()
+        main.cancel()
     }
 
     private companion object {

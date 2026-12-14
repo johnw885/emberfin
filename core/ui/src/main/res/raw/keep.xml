@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Inter font's licence (SIL OFL 1.1) must ship with the font, so resource shrinking keeps it. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@raw/inter_ofl" />

@@ -7,7 +7,8 @@ import com.johnw.emberfin.browse.RowStyle
 import com.johnw.emberfin.browse.RowUi
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.CachedRow
-import com.johnw.emberfin.data.ChristmasSeason
+import com.johnw.emberfin.data.Season
+import com.johnw.emberfin.data.Seasons
 import com.johnw.emberfin.data.CollectionGrouping
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.Recommendations
@@ -52,7 +53,8 @@ class HomeViewModel(
     val state: StateFlow<HomeState> = _state.asStateFlow()
     /** Kids mode (read on every refresh, so turning it on or off in Settings applies on return). */
     private var kids = false
-    private val cacheKey get() = "home/${session.account.key}" + if (kids) "/kids" else ""
+    private val cacheKey get() = com.johnw.emberfin.data.ScreenCacheKeys.home(session.account.key, kids)
+    private val watchNext: com.johnw.emberfin.watchnext.WatchNext by org.koin.java.KoinJavaComponent.inject(com.johnw.emberfin.watchnext.WatchNext::class.java)
 
     init {
         viewModelScope.launch {
@@ -75,6 +77,8 @@ class HomeViewModel(
         kids = sessions.lock(session.account).first().kids
         if (kids != wasKids) _state.value = HomeState()
         val (featured, rows) = if (kids) loadKids() else load()
+        // Google TV's "Continue watching" row follows Home's (kids Home has no Next Up row).
+        watchNext.publish(session, rows.firstOrNull { it.key == KEY_RESUME }?.items.orEmpty(), rows.firstOrNull { it.key == KEY_NEXT_UP }?.items.orEmpty())
         val pick = Billboard.pick(_state.value.billboard, featured)
         _state.value = HomeState(billboard = pick.show, rows = rows, loading = false)
         cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
@@ -99,20 +103,13 @@ class HomeViewModel(
 
     private suspend fun load(): Pair<List<BaseItemDto>, List<RowUi>> = coroutineScope {
         val s = session
-        val views = library.views(s)
+        // Rows that don't need the library list start first, so they don't wait for that round trip.
         val featured = async { optional(emptyList()) { library.featured(s, listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)) } }
         val sets = async { optional(emptyMap()) { library.collectionMembership(s) } }
-        val christmas = async { christmasRow { sets.await() } }
+        val seasonal = async { seasonRows(kids = false) { sets.await() } }
         val resume = async { row(KEY_RESUME, "Continue Watching", RowStyle.Landscape) { library.resume(s) } }
         val nextUp = async { row(KEY_NEXT_UP, "Next Up", RowStyle.Landscape) { library.nextUp(s) } }
         val myList = async { row(KEY_MY_LIST, "My List", RowStyle.Poster) { library.favorites(s) } }
-        val latest = views.filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) || LibraryRepository.isHomeVideos(it) }
-            .map { v ->
-                async {
-                    val style = if (LibraryRepository.isHomeVideos(v)) RowStyle.Landscape else RowStyle.Poster
-                    row("latest/${v.id}", "New in ${v.name}", style) { library.latest(s, v.id) }
-                }
-            }
         val genres = async { genreRows { true } }
         // "Because you watched…": the server's movie recommendations, and titles like the series played last.
         val recs = async {
@@ -128,6 +125,14 @@ class HomeViewModel(
         }
         val collections = async { row(KEY_COLLECTIONS, "Collections", RowStyle.Poster) { library.collections(s) } }
         val playlists = async { row(KEY_PLAYLISTS, "Your Playlists", RowStyle.Poster) { library.playlists(s) } }
+        val latest = library.views(s)
+            .filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) || LibraryRepository.isHomeVideos(it) }
+            .map { v ->
+                async {
+                    val style = if (LibraryRepository.isHomeVideos(v)) RowStyle.Landscape else RowStyle.Poster
+                    row("latest/${v.id}", "New in ${v.name}", style) { library.latest(s, v.id) }
+                }
+            }
         // Discovery rows show a collection as one tile; Continue Watching, Next Up and My List
         // stay per title (they're about one specific film).
         val membership = sets.await()
@@ -137,7 +142,7 @@ class HomeViewModel(
         // Netflix-style mix: personal rows between the "New in…" rows rather than all at the end.
         val rows = buildList {
             addAll(listOfNotNull(resume.await(), nextUp.await(), myList.await()))
-            christmas.await()?.let(::add)
+            addAll(seasonal.await())
             recRows.firstOrNull()?.let(::add)
             latestRows.firstOrNull()?.let(::add)
             seriesLike.await()?.grouped()?.let(::add)
@@ -155,14 +160,14 @@ class HomeViewModel(
      */
     private suspend fun loadKids(): Pair<List<BaseItemDto>, List<RowUi>> = coroutineScope {
         val s = session
-        val views = library.views(s).filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) }
         val featured = async { optional(emptyList()) { library.featured(s, listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)) } }
         val resume = async { row(KEY_RESUME, "Continue Watching", RowStyle.Landscape) { library.resume(s) } }
         val myList = async { row(KEY_MY_LIST, "My List", RowStyle.Poster) { library.favorites(s) } }
-        val latest = views.map { v -> async { row("latest/${v.id}", "New in ${v.name}", RowStyle.Poster) { library.latest(s, v.id) } } }
         val genres = async { genreRows { name -> KidsGenres.any { name.contains(it, ignoreCase = true) } } }
-        val christmas = async { christmasRow { optional(emptyMap()) { library.collectionMembership(s) } } }
-        val rows = listOfNotNull(resume.await(), myList.await(), christmas.await()) + latest.awaitAll().filterNotNull() + genres.await()
+        val seasonal = async { seasonRows(kids = true) { optional(emptyMap()) { library.collectionMembership(s) } } }
+        val views = library.views(s).filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) }
+        val latest = views.map { v -> async { row("latest/${v.id}", "New in ${v.name}", RowStyle.Poster) { library.latest(s, v.id) } } }
+        val rows = listOfNotNull(resume.await(), myList.await()) + seasonal.await() + latest.awaitAll().filterNotNull() + genres.await()
         featured.await() to rows
     }
 
@@ -178,15 +183,17 @@ class HomeViewModel(
     }
 
     /**
-     * "Christmas Movies", only from November 15 through January 1 (the TV's local date). See
-     * [ChristmasSeason] for what counts and how collections show.
+     * The seasonal rows on today's date (the TV's local date): "Christmas Movies" from November 15
+     * through January 1, "Halloween Movies" in October (not on kids profiles). See [Seasons].
      */
-    private suspend fun christmasRow(membership: suspend () -> Map<UUID, BaseItemDto>): RowUi? {
-        if (!ChristmasSeason.isOn(today())) return null
-        return row(KEY_CHRISTMAS, ChristmasSeason.TITLE, RowStyle.Poster) {
-            CollectionGrouping.collapse(library.christmas(session), membership(), ChristmasSeason.MIN_COLLECTION_MEMBERS)
-        }
+    private suspend fun seasonRows(kids: Boolean, membership: suspend () -> Map<UUID, BaseItemDto>): List<RowUi> = coroutineScope {
+        Seasons.active(today(), kids).map { season -> async { seasonRow(season, membership) } }.awaitAll().filterNotNull()
     }
+
+    private suspend fun seasonRow(season: Season, membership: suspend () -> Map<UUID, BaseItemDto>): RowUi? =
+        row(season.key, season.title, RowStyle.Poster) {
+            CollectionGrouping.collapse(library.seasonal(session, season), membership(), season.minCollectionMembers)
+        }
 
     private suspend fun row(key: String, title: String, style: RowStyle, fetch: suspend () -> List<BaseItemDto>): RowUi? =
         optional(null) { fetch() }?.takeIf { it.isNotEmpty() }?.let { RowUi(key, title, style, it) }
@@ -197,7 +204,6 @@ class HomeViewModel(
         const val KEY_MY_LIST = "mylist"
         const val KEY_COLLECTIONS = "collections"
         const val KEY_PLAYLISTS = "playlists"
-        const val KEY_CHRISTMAS = "christmas"
 
         /** Today's date on the TV. Debug builds can fake it (`--es today 2026-07-04`) to test seasonal rows. */
         @Volatile var debugToday: LocalDate? = null

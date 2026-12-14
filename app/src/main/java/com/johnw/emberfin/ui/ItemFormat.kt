@@ -27,10 +27,15 @@ object ItemFormat {
     /** "S2:E5 · Episode name" for episodes, null otherwise. */
     fun episodeLine(item: BaseItemDto): String? {
         if (item.type != BaseItemKind.EPISODE) return null
-        val s = item.parentIndexNumber
-        val e = item.indexNumber
-        val code = if (s != null && e != null) "S$s:E$e" else null
-        return listOfNotNull(code, item.name).joinToString("  ·  ").ifEmpty { null }
+        return listOfNotNull(episodeCode(item), item.name).joinToString("  ·  ").ifEmpty { null }
+    }
+
+    /** "S2:E5" for an episode with both numbers, null otherwise. */
+    fun episodeCode(item: BaseItemDto): String? {
+        if (item.type != BaseItemKind.EPISODE) return null
+        val s = item.parentIndexNumber ?: return null
+        val e = item.indexNumber ?: return null
+        return "S$s:E$e"
     }
 
     fun progress(item: BaseItemDto): Float? =
@@ -76,24 +81,58 @@ object ItemFormat {
         return if (h > 0) "${h}h ${m}m" else "${m}m"
     }
 
-    /** Minutes left for something in progress: "34m left". */
+    /** Time left for something in progress: "23 min left", null when it isn't in progress. */
     fun remaining(item: BaseItemDto): String? {
+        if (progress(item) == null) return null
         val total = item.runTimeTicks ?: return null
         val pos = item.userData?.playbackPositionTicks ?: return null
-        if (pos <= 0) return null
-        return runtime(total - pos)?.let { "$it left" }
+        return timeLeft(total - pos)
     }
 
-    /** "2019 · PG-13 · 2h 14m" (or "3 Seasons" for a series). */
+    /**
+     * Whole minutes left, rounded: "23 min left", "1 h 12 min left", "2 h left". Anything under
+     * a minute (but not nothing) reads "1 min left".
+     */
+    fun timeLeft(ticks: Long): String? {
+        if (ticks <= 0) return null
+        val minutes = ((ticks + 300_000_000L) / 600_000_000L).coerceAtLeast(1)
+        val h = minutes / 60
+        val m = minutes % 60
+        return when {
+            h == 0L -> "$m min left"
+            m == 0L -> "$h h left"
+            else -> "$h h $m min left"
+        }
+    }
+
+    /** A landscape tile's second line: [resumeLine] when in progress, else [episodeLine]. */
+    fun tileLine(item: BaseItemDto): String? = resumeLine(item) ?: episodeLine(item)
+
+    /**
+     * The line under a resume tile's progress bar: "S2:E5 · 23 min left" for an episode,
+     * "23 min left" otherwise. Null when the item isn't in progress.
+     */
+    fun resumeLine(item: BaseItemDto): String? {
+        val left = remaining(item) ?: return null
+        return listOfNotNull(episodeCode(item), left).joinToString("  ·  ")
+    }
+
+    /** "2019 · 2h 14m · ★ 7.4" (or "3 Seasons" for a series). The age rating is a badge: [ageRating]. */
     fun metaParts(item: BaseItemDto): List<String> = buildList {
         item.productionYear?.let { add(it.toString()) }
-        item.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
         when (item.type) {
             BaseItemKind.SERIES -> item.childCount?.takeIf { it > 0 }?.let { add(if (it == 1) "1 Season" else "$it Seasons") }
             else -> runtime(item.runTimeTicks)?.let { add(it) }
         }
-        item.communityRating?.let { add("★ %.1f".format(it)) }
+        item.communityRating?.takeIf { it > 0f }?.let { add("★ %.1f".format(it)) }
     }
+
+    /** The critic score as a whole percent (Rotten Tomatoes style), null when missing. */
+    fun criticScore(item: BaseItemDto): Int? =
+        item.criticRating?.takeIf { it > 0f && it <= 100f }?.let { kotlin.math.round(it).toInt() }
+
+    /** The age rating ("PG-13", "TV-MA"), null when missing. */
+    fun ageRating(item: BaseItemDto): String? = item.officialRating?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
      * Quality badges from the first media source: 4K/HD, Dolby Vision / HDR10+ / HDR10 / HLG,

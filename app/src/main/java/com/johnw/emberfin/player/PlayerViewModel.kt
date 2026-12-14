@@ -21,7 +21,10 @@ import com.johnw.emberfin.playback.SegmentCommand
 import com.johnw.emberfin.playback.SegmentController
 import com.johnw.emberfin.playback.SegmentUi
 import com.johnw.emberfin.playback.StillWatchingPolicy
+import com.johnw.emberfin.playback.StreamFacts
+import com.johnw.emberfin.playback.StreamInfoText
 import com.johnw.emberfin.playback.StreamPlan
+import com.johnw.emberfin.playback.StreamStats
 import com.johnw.emberfin.playback.TrackMemory
 import com.johnw.emberfin.playback.Trickplay
 import com.johnw.emberfin.ui.Art
@@ -39,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.mediaSegmentApi
+import org.jellyfin.sdk.api.client.extensions.sessionApi
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -49,6 +53,7 @@ import org.jellyfin.sdk.model.api.PlayCommand
 import org.jellyfin.sdk.model.api.PlayRequest
 import org.jellyfin.sdk.model.api.PlaystateCommand
 import org.jellyfin.sdk.model.api.PlaystateRequest
+import org.jellyfin.sdk.model.api.TranscodingInfo
 import org.jellyfin.sdk.model.serializer.toUUID
 
 /**
@@ -123,6 +128,26 @@ data class PlayerUiState(
     val remotePing: Int = 0,
 )
 
+/** The error panel's text for a player error that won't be retried. Pure, so it's unit-tested. */
+object PlayerErrorText {
+    private val NETWORK_ERRORS = setOf(
+        Media3Error.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, Media3Error.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    )
+
+    /**
+     * [fallbackExhausted]: a decoder/container error that even the server's transcode didn't fix.
+     * Only then does it say the title won't play here; stream and network errors say so instead.
+     * The panel itself adds "OK to try again".
+     */
+    fun of(errorCode: Int, codeName: String, httpStatus: Int?, serverUnreachable: Boolean, fallbackExhausted: Boolean): String = when {
+        httpStatus != null -> "The server couldn't stream this file (HTTP $httpStatus). The file may be damaged or incomplete."
+        serverUnreachable || errorCode in NETWORK_ERRORS -> "Lost the connection to the server."
+        FallbackPolicy.isIoError(errorCode) -> "The stream from the server stopped ($codeName)."
+        fallbackExhausted -> "This title won't play on this device, even in compatibility mode ($codeName)."
+        else -> "Playback stopped unexpectedly ($codeName)."
+    }
+}
+
 /** Owns one [PlaybackController] for the life of the player screen and plays items through it. */
 class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs) : ViewModel(), PlaybackController.Listener {
     private val session = app.sessions.require()
@@ -138,6 +163,11 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     )
 
     val controller = PlaybackController(app, app.appScope, api, authorizationHeader, settings, this)
+    private val syncPlay: com.johnw.emberfin.syncplay.SyncPlay by org.koin.java.KoinJavaComponent.inject(com.johnw.emberfin.syncplay.SyncPlay::class.java)
+    /** Follows the SyncPlay group while in one (a no-op otherwise). */
+    private val syncBridge = com.johnw.emberfin.syncplay.SyncPlayBridge(syncPlay, controller, viewModelScope) {
+        _state.update { it.copy(finished = true) }
+    }
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -211,7 +241,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                     ),
                 )
                 val (title, subtitle) = titles(item)
-                controller.load(plan, start, title, subtitle)
+                // In a SyncPlay group the item waits, paused, until the whole group is ready.
+                syncBridge.load { inGroup -> controller.load(plan, start, title, subtitle, playWhenReady = !inGroup) }
                 _state.update {
                     it.copy(
                         title = title,
@@ -233,7 +264,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Can't play $itemId", e)
-                _state.update { it.copy(loading = false, error = errorMessage(e)) }
+                _state.update { it.copy(loading = false, error = errorMessage(e), segment = SegmentUi.None) }
             }
         }
     }
@@ -314,6 +345,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     /** Plays [next], keeping the queue in order (so Previous goes back). */
     private fun advance() {
         val upcoming = next ?: return
+        // In a SyncPlay group the group moves on together (its queue update reopens the player).
+        if (syncPlay.inGroup) return syncPlay.setQueue(upcoming.id.toString(), 0)
         play(queue.advanceTo(upcoming.id), queue.startMs)
     }
 
@@ -446,7 +479,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         number = indexNumber?.toString() ?: "",
         title = name.orEmpty(),
         overview = overview,
-        runtime = ItemFormat.runtime(runTimeTicks),
+        runtime = ItemFormat.remaining(this) ?: ItemFormat.runtime(runTimeTicks),
         progress = ItemFormat.progress(this),
         played = ItemFormat.played(this),
         art = ItemFormat.landscape(api, this),
@@ -460,6 +493,76 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         if (target == item?.id) return
         seasonEpisodes.clear() // Watched state changes as episodes play.
         play(queue.replaceWith(target), queue.startMs)
+    }
+
+    // --- Stream info panel (long-press OK or Info) ---
+
+    private val _streamInfo = MutableStateFlow<List<Pair<String, String>>?>(null)
+    /** The panel's rows while it's open, else null. Refreshed every second only while open. */
+    val streamInfo: StateFlow<List<Pair<String, String>>?> = _streamInfo.asStateFlow()
+    private val streamStats = StreamStats().also { it.attachTo(controller.player) }
+    private var streamInfoJob: Job? = null
+
+    fun toggleStreamInfo() = if (streamInfoJob != null) closeStreamInfo() else openStreamInfo()
+
+    private fun openStreamInfo() {
+        streamInfoJob = viewModelScope.launch {
+            var server: TranscodingInfo? = null
+            var tick = 0
+            while (isActive) {
+                val plan = controller.plan
+                // The server's view of our transcode (copy or encode, and why), every 5 s.
+                if (plan?.isTranscoding == true && tick % 5 == 0) server = serverTranscode() ?: server
+                if (plan?.isTranscoding != true) server = null
+                _streamInfo.value = plan?.let { StreamInfoText.rows(streamFacts(it, server)) } ?: listOf("Play method" to "Loading…")
+                tick++
+                delay(1_000)
+            }
+        }
+    }
+
+    fun closeStreamInfo() {
+        streamInfoJob?.cancel()
+        streamInfoJob = null
+        _streamInfo.value = null
+    }
+
+    private suspend fun serverTranscode(): TranscodingInfo? = runCatching {
+        withContext(Dispatchers.IO) {
+            api.sessionApi.getSessions(deviceId = api.deviceInfo.id).content.firstOrNull()?.transcodingInfo
+        }
+    }.onFailure { Log.w(TAG, "No session info", it) }.getOrNull()
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun streamFacts(plan: StreamPlan, server: TranscodingInfo?): StreamFacts {
+        val player = controller.player
+        val video = player.videoFormat
+        val audio = player.audioFormat
+        val dropped = player.videoDecoderCounters?.let { it.ensureUpdated(); it.droppedBufferCount } ?: 0
+        val track = streamStats.audioTrack
+        return StreamFacts(
+            playMethod = plan.playMethod,
+            tier = plan.tier,
+            sourceContainer = plan.container,
+            sourceBitrate = plan.sourceBitrate,
+            transcodeUrl = plan.url.takeIf { plan.isTranscoding },
+            serverTranscode = server,
+            sourceVideo = plan.streams.firstOrNull { it.type == MediaStreamType.VIDEO },
+            sourceAudio = plan.streams.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == controller.audioIndex },
+            videoMime = video?.sampleMimeType,
+            width = video?.width?.takeIf { it > 0 } ?: 0,
+            height = video?.height?.takeIf { it > 0 } ?: 0,
+            frameRate = video?.frameRate?.takeIf { it > 0 } ?: 0f,
+            colorTransfer = video?.colorInfo?.colorTransfer?.takeIf { it != androidx.media3.common.Format.NO_VALUE },
+            videoDecoder = streamStats.videoDecoder,
+            audioMime = audio?.sampleMimeType,
+            audioChannels = audio?.channelCount?.takeIf { it > 0 } ?: 0,
+            audioOutputEncoding = track?.encoding,
+            audioOutputChannels = track?.channelConfig?.let { Integer.bitCount(it) }?.takeIf { it > 0 },
+            audioDecoder = streamStats.audioDecoder,
+            droppedFrames = dropped,
+            bandwidthBps = streamStats.bandwidthBps,
+        )
     }
 
     // --- Remote control: another Jellyfin client (a phone) driving this player ---
@@ -479,6 +582,14 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             PlaystateCommand.PREVIOUS_TRACK -> previous()
         }
         _state.update { it.copy(remotePing = it.remotePing + 1) }
+    }
+
+    /** Media keys and HDMI-CEC: input like any key, and Play answers "still watching?" like Continue. */
+    override fun onSessionPlayPause(play: Boolean): Boolean {
+        stillWatching.onInput()
+        if (!play || _state.value.stillWatching == null) return false
+        continueWatching()
+        return true
     }
 
     /** Unpause from a phone also answers a waiting "still watching?" prompt. */
@@ -565,7 +676,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(error = errorMessage(e)) }
+                _state.update { it.copy(error = errorMessage(e), segment = SegmentUi.None) }
             } finally {
                 fallbackInProgress = false
             }
@@ -575,15 +686,25 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     override fun onFatalError(error: Media3Error, plan: StreamPlan, positionMs: Long) {
         Log.w(TAG, "Player error ${error.errorCodeName} at ${plan.tier}", error)
         if (!streamIsCurrent(plan)) return
+        // Broke in its last seconds (seen: Media3's fMP4 extractor on an HLS stream's final segment):
+        // finish it as if it ended, so the next episode or "More like this" follows.
+        val durationMs = controller.player.duration.takeIf { it > 0 } ?: ((plan.runTimeTicks ?: 0L) / 10_000)
+        if (FallbackPolicy.isNearEnd(positionMs, durationMs)) {
+            Log.w(TAG, "Error ${positionMs}ms into ${durationMs}ms: treated as the end")
+            controller.treatErrorAsEnd()
+            onEnded()
+            return
+        }
         val next = FallbackPolicy.onError(error.errorCode, plan.tier)
         if (next == null || fallbackInProgress) {
-            val status = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
-            val text = when {
-                status != null -> "The server couldn't stream this file (HTTP $status). The file may be damaged or incomplete."
-                error.errorCode in NETWORK_ERRORS -> "Lost the connection to the server."
-                else -> "This title won't play on this device, even in compatibility mode (${error.errorCodeName})."
-            }
-            _state.update { it.copy(error = text) }
+            val text = PlayerErrorText.of(
+                errorCode = error.errorCode,
+                codeName = error.errorCodeName,
+                httpStatus = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode,
+                serverUnreachable = app.health.unreachable.value,
+                fallbackExhausted = FallbackPolicy.qualifies(error.errorCode),
+            )
+            _state.update { it.copy(error = text, segment = SegmentUi.None) }
             return
         }
         fallbackInProgress = true
@@ -600,6 +721,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     }
 
     override fun onCleared() {
+        syncBridge.release()
+        // Closing the player leaves the group (it would wait for this TV), unless the group itself replaced it.
+        if (syncPlay.handingOver) syncPlay.handingOver = false else syncPlay.leaveQuietly()
         // Browse screens reload progress and Continue Watching once the server has the stop.
         controller.release(onReported = { app.userData.bump() })
     }
@@ -618,9 +742,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         private const val REMOTE_SKIP_MS = 10_000L
         /** Previous within this much of the start goes to the previous item; later, it restarts this one. */
         private const val PREVIOUS_WINDOW_MS = 10_000L
-        private val NETWORK_ERRORS = setOf(
-            Media3Error.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, Media3Error.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-        )
 
         /** Debug builds: ask "still watching?" sooner (MainActivity's debug intent sets these). */
         @Volatile var debugStillWatchingEpisodes: Int? = null

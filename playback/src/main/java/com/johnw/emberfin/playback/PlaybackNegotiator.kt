@@ -44,6 +44,9 @@ data class StreamPlan(
      * switching away from it needs a new stream: ExoPlayer can't hide pixels.
      */
     val burnedSubtitleIndex: Int? = null,
+    /** The file's container ("mkv") and bitrate (bits/s), for the stream info panel. */
+    val container: String? = null,
+    val sourceBitrate: Int? = null,
 ) {
     val isTranscoding: Boolean get() = playMethod == PlayMethod.TRANSCODE
 }
@@ -86,7 +89,7 @@ class PlaybackNegotiator(
         }
         val subtitle = request.subtitleStreamIndex ?: remembered.subtitleIndex ?: source.defaultSubtitleStreamIndex ?: -1
         val resolved = request.copy(mediaSourceId = source.id, audioStreamIndex = wanted, subtitleStreamIndex = subtitle)
-        if (resolved != request) info = fetch(api, resolved)
+        if (!answersAlready(info, request, resolved)) info = fetch(api, resolved)
         decide(info, resolved, api.baseUrl.orEmpty()) { src, playSessionId ->
             api.videoApi.getVideoStreamUrl(
                 itemId = request.itemId,
@@ -130,6 +133,22 @@ class PlaybackNegotiator(
             source.mediaStreams?.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == source.defaultAudioStreamIndex }?.language
                 ?.takeUnless { it.equals("und", true) }
 
+        /**
+         * Whether the first PlaybackInfo answer (to [asked]) already is the answer for [resolved], so
+         * the second call can be skipped: one media source that direct-plays, with the tracks the
+         * server assumed (the request's, or the source's defaults where it left them out) being the
+         * ones chosen. That's most starts; a transcode still asks again with the exact tracks.
+         */
+        fun answersAlready(info: PlaybackInfoResponse, asked: PlaybackRequest, resolved: PlaybackRequest): Boolean {
+            if (resolved == asked) return true
+            if (resolved.tier != PlaybackTier.DIRECT_PLAY || info.errorCode != null) return false
+            val source = info.mediaSources.singleOrNull() ?: return false
+            if (source.id != resolved.mediaSourceId || !source.supportsDirectPlay) return false
+            val audio = asked.audioStreamIndex ?: source.defaultAudioStreamIndex
+            val subtitle = asked.subtitleStreamIndex ?: source.defaultSubtitleStreamIndex ?: -1
+            return audio == resolved.audioStreamIndex && subtitle == resolved.subtitleStreamIndex
+        }
+
         /** Picks direct play or the server's HLS URL from a PlaybackInfo answer. */
         fun decide(
             info: PlaybackInfoResponse,
@@ -164,6 +183,8 @@ class PlaybackNegotiator(
                 externalSubtitles = externals,
                 runTimeTicks = source.runTimeTicks,
                 burnedSubtitleIndex = burnedSubtitle(method, request.subtitleStreamIndex, streams, externals),
+                container = source.container,
+                sourceBitrate = source.bitrate,
             )
         }
 

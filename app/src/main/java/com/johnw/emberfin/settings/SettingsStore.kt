@@ -14,11 +14,15 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.johnw.emberfin.playback.FrameRateMode
 import com.johnw.emberfin.playback.PlaybackSettings
 import com.johnw.emberfin.playback.SegmentAction
+import android.util.Log
+import androidx.datastore.preferences.core.emptyPreferences
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.stateIn
 import org.jellyfin.sdk.model.api.MediaSegmentType
 
 /**
@@ -44,6 +48,8 @@ data class AppSettings(
     val subtitleBackground: Boolean = true,
     /** Muted trailers on the billboard (Session 5a plays them). */
     val billboardTrailers: Boolean = true,
+    /** The title's theme song, quietly, on series and movie pages. */
+    val themeMusic: Boolean = true,
 ) {
     fun playback() = PlaybackSettings(
         maxStreamingBitrate = maxBitrate,
@@ -75,6 +81,7 @@ data class AppSettings(
                 subtitleScale = mine(Keys.SUBTITLE_SCALE) ?: d.subtitleScale,
                 subtitleBackground = mine(Keys.SUBTITLE_BACKGROUND) ?: d.subtitleBackground,
                 billboardTrailers = mine(Keys.BILLBOARD_TRAILERS) ?: d.billboardTrailers,
+                themeMusic = mine(Keys.THEME_MUSIC) ?: d.themeMusic,
             )
         }
 
@@ -98,6 +105,7 @@ data class AppSettings(
             mine(Keys.SUBTITLE_SCALE, s.subtitleScale, before.subtitleScale)
             mine(Keys.SUBTITLE_BACKGROUND, s.subtitleBackground, before.subtitleBackground)
             mine(Keys.BILLBOARD_TRAILERS, s.billboardTrailers, before.billboardTrailers)
+            mine(Keys.THEME_MUSIC, s.themeMusic, before.themeMusic)
         }
     }
 
@@ -111,11 +119,12 @@ data class AppSettings(
         val SUBTITLE_SCALE = floatPreferencesKey("subtitle_scale")
         val SUBTITLE_BACKGROUND = booleanPreferencesKey("subtitle_background")
         val BILLBOARD_TRAILERS = booleanPreferencesKey("billboard_trailers")
+        val THEME_MUSIC = booleanPreferencesKey("theme_music")
         fun segment(type: MediaSegmentType) = stringPreferencesKey("segment_${type.name.lowercase()}")
 
         /** The per-profile keys (the TV-wide ones are the other three). */
         val PROFILE: List<Preferences.Key<*>> =
-            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS) + SEGMENT_TYPES.map(::segment)
+            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC) + SEGMENT_TYPES.map(::segment)
 
         /**
          * [key] for one profile: `p/<profile>/<name>`. Preferences keys compare by name and the
@@ -137,15 +146,26 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
  * Settings on disk, as one profile sees them (profile key = [com.johnw.emberfin.data.Account.key];
  * null = the shared values only, e.g. for adb debug intents that change TV-wide fields). Screens
  * observe [settings]; the player takes a [snapshot] when it opens.
+ *
+ * The file is read once, off the main thread, as soon as the app starts ([scope]), and kept in
+ * memory: [snapshot] never touches the disk. MainActivity shows nothing until [ready], a few
+ * milliseconds on a cold start, so every screen finds the settings loaded.
  */
-class SettingsStore(context: Context) {
+class SettingsStore(context: Context, scope: CoroutineScope) {
     private val store = context.applicationContext.settingsDataStore
+    private val current: StateFlow<Preferences?> = store.data.stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** True once the settings are in memory. */
+    val ready: Flow<Boolean> = current.map { it != null }.distinctUntilChanged()
 
     fun settings(profileKey: String?): Flow<AppSettings> =
         store.data.map { AppSettings.read(it, profileKey) }.distinctUntilChanged()
 
-    /** The current settings, read from disk if they haven't loaded yet (DataStore caches after the first read). */
-    fun snapshot(profileKey: String?): AppSettings = runBlocking { AppSettings.read(store.data.first(), profileKey) }
+    /** The current settings, from memory (never blocks: defaults if they somehow haven't loaded yet). */
+    fun snapshot(profileKey: String?): AppSettings {
+        val p = current.value ?: emptyPreferences().also { Log.w("SettingsStore", "Settings read before they loaded; using defaults") }
+        return AppSettings.read(p, profileKey)
+    }
 
     suspend fun update(profileKey: String?, change: (AppSettings) -> AppSettings) {
         store.edit { p -> AppSettings.write(p, change(AppSettings.read(p, profileKey)), profileKey) }

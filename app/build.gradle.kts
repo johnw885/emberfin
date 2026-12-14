@@ -24,7 +24,10 @@ val appVersionCode: Int = (findProperty("appVersionCode") as String?)?.toInt() ?
 
 android {
     namespace = "com.johnw.emberfin"
-    compileSdk = 37
+    // 37.1: Compose 1.13 (BOM 2026.12) needs at least this API level.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.johnw.emberfin"
@@ -108,6 +111,7 @@ dependencies {
     implementation(project(":playback"))
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.okhttp)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
@@ -127,6 +131,7 @@ dependencies {
     implementation(libs.aboutlibraries.core)
     // Installs the Baseline Profile on sideloaded and Play installs (Play also uses it at install time).
     implementation(libs.androidx.profileinstaller)
+    implementation(libs.androidx.tvprovider)
 
     testImplementation(libs.junit)
 }

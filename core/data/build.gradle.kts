@@ -6,7 +6,10 @@
 
 android {
     namespace = "com.johnw.emberfin.data"
-    compileSdk = 37
+    // 37.1: Compose 1.13 (BOM 2026.12) needs at least this API level.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         minSdk = 28
@@ -22,6 +25,8 @@ android {
 
 ksp {
     arg("room.generateKotlin", "true")
+    // Each schema version is exported here and committed, so later versions can have tested migrations.
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -29,7 +34,8 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     // The SDK logs through SLF4J but doesn't ship the API at runtime.
     implementation(libs.slf4j.api)
-    implementation(libs.okhttp)
+    // api: SharedHttp.base is an OkHttpClient that :playback and :app build on.
+    api(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     api(libs.kotlinx.serialization.json)
     implementation(libs.androidx.datastore.preferences)

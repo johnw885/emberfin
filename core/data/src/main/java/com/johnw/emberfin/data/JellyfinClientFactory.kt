@@ -2,7 +2,6 @@ package com.johnw.emberfin.data
 
 import android.content.Context
 import android.os.Build
-import okhttp3.OkHttpClient
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.util.AuthorizationHeaderBuilder
@@ -16,8 +15,9 @@ class JellyfinClientFactory(context: Context, store: SessionStore, appVersion: S
     private val client = ClientInfo(name = "Emberfin", version = appVersion)
     private val device = DeviceInfo(id = store.deviceId, name = Build.MODEL ?: "Android TV")
 
-    // One OkHttp base for every SDK client, with ApiHealth watching for unreachable servers and 401s.
-    private val http = OkHttpFactory(OkHttpClient.Builder().addInterceptor(health.interceptor).build())
+    // Every SDK client shares this, built on the app-wide base; only the SDK's calls go through
+    // ApiHealth, which watches for unreachable servers and 401s.
+    private val http = OkHttpFactory(SharedHttp.base.newBuilder().addInterceptor(health.interceptor).build())
 
     val jellyfin: Jellyfin = createJellyfin {
         this.context = context.applicationContext

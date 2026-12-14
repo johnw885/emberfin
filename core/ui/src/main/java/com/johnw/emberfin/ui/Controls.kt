@@ -93,15 +93,40 @@ fun Badge(text: String, modifier: Modifier = Modifier, highlight: Boolean = fals
     }
 }
 
-/** "2024 · 2h 14m · PG-13 [4K] [DV] [Atmos]": the metadata line under a title. */
+/**
+ * "2024 · 2h 14m · ★ 7.4  ● 87%  [PG-13] [4K] [DV] [Atmos]": the metadata line under a title.
+ * [critic] is a percent score, [ageRating] a boxed badge; either is left out when null.
+ */
 @Composable
-fun MetaLine(parts: List<String>, badges: List<String>, modifier: Modifier = Modifier, match: String? = null) {
+fun MetaLine(
+    parts: List<String>,
+    badges: List<String>,
+    modifier: Modifier = Modifier,
+    match: String? = null,
+    critic: Int? = null,
+    ageRating: String? = null,
+) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (match != null) Text(match, style = EmberfinType.meta.copy(fontWeight = FontWeight.Bold), color = Emberfin.colors.match)
         if (parts.isNotEmpty()) Text(parts.joinToString("  ·  "), style = EmberfinType.meta, color = Emberfin.colors.onBackground.copy(alpha = 0.85f))
+        if (critic != null) CriticScore(critic)
+        if (ageRating != null) Badge(ageRating, highlight = true)
         badges.forEach { Badge(it) }
     }
 }
+
+/** A critic score: a red dot for fresh (60 % and up), green for rotten, then "87%". */
+@Composable
+fun CriticScore(percent: Int, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(9.dp).background(if (percent >= 60) CriticFresh else CriticRotten, CircleShape))
+        Spacer(Modifier.width(4.dp))
+        Text("$percent%", style = EmberfinType.meta, color = Emberfin.colors.onBackground.copy(alpha = 0.85f))
+    }
+}
+
+private val CriticFresh = Color(0xFFE8412C)
+private val CriticRotten = Color(0xFF5DB043)
 
 /** The wordmark: "emberfin" in the accent, heavy weight. No mark that imitates anyone else's. */
 @Composable

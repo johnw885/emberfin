@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,9 @@ import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.nav.AppNavigator
 import com.johnw.emberfin.playback.AudioTrackPolicy
 import com.johnw.emberfin.player.PlayerArgs
+import com.johnw.emberfin.ui.EndsAt
+import com.johnw.emberfin.ui.is24HourClock
+import com.johnw.emberfin.ui.rememberMinuteClock
 import com.johnw.emberfin.data.Thumbs
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
@@ -91,6 +95,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
     // Back from the player (progress, Next Up), or the title changed on another client.
     com.johnw.emberfin.browse.RefreshOnUserData(vm.loaded, vm::load)
     LaunchedEffect(title != null) { if (title != null) runCatching { restore.requestFocus() } }
+    ThemeMusicEffect(title, vm.session)
 
     fun Modifier.track(key: String): Modifier =
         this.then(if (key == vm.focusKey) Modifier.focusRequester(restore) else Modifier)
@@ -98,7 +103,8 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
 
     // The page fades in once the title has loaded, instead of popping in.
     val shown by animateFloatAsState(if (title != null) 1f else 0f, androidx.compose.animation.core.tween(300), label = "details-in")
-    val scrolled = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 200
+    // derivedStateOf: the page recomposes when "scrolled" flips, not on every scroll frame.
+    val scrolled by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 200 } }
     val dim by animateFloatAsState(if (scrolled) 0.82f else 0f, label = "dim")
 
     Box(Modifier.fillMaxSize().background(Emberfin.colors.background).graphicsLayer { alpha = if (title == null) 1f else shown }) {
@@ -109,7 +115,8 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
         // A new collection or playlist has no art of its own: borrow its first item's.
         KenBurnsBackdrop(ItemFormat.backdrop(api, title) ?: state.children.firstOrNull()?.let { ItemFormat.backdrop(api, it) }, Modifier.fillMaxSize())
         HeroScrims(strength = 1f)
-        Box(Modifier.fillMaxSize().background(Emberfin.colors.background.copy(alpha = dim)))
+        // A full-screen layer costs GPU time on the Streamer even when transparent: only draw it when it dims.
+        if (dim > 0f) Box(Modifier.fillMaxSize().background(Emberfin.colors.background.copy(alpha = dim)))
 
         val scope = rememberCoroutineScope()
         // Sections snap to the top when focus enters them (see NoAutoScroll in BrowseLayout).
@@ -138,7 +145,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                 EpisodeTile(
                                     art = ItemFormat.landscape(api, ep),
                                     title = listOfNotNull(ep.indexNumber?.let { "$it." }, ep.name).joinToString(" "),
-                                    meta = ItemFormat.runtime(ep.runTimeTicks),
+                                    meta = ItemFormat.remaining(ep) ?: ItemFormat.runtime(ep.runTimeTicks),
                                     overview = ep.overview,
                                     progress = ItemFormat.progress(ep),
                                     played = ItemFormat.played(ep),
@@ -248,7 +255,10 @@ private fun Header(
     Column(modifier.fillMaxWidth().height(500.dp).padding(start = Dimens.ScreenPadding, top = 56.dp)) {
         TitleArt(api, title, height = 104.dp)
         Spacer(Modifier.height(14.dp))
-        MetaLine(ItemFormat.metaParts(title), ItemFormat.badges(badgeSource))
+        MetaLine(
+            ItemFormat.metaParts(title), ItemFormat.badges(badgeSource),
+            critic = ItemFormat.criticScore(title), ageRating = ItemFormat.ageRating(title),
+        )
         title.genres?.takeIf { it.isNotEmpty() }?.let {
             Spacer(Modifier.height(4.dp))
             Text(it.take(3).joinToString("  ·  "), style = EmberfinType.meta, color = Emberfin.colors.muted)
@@ -287,6 +297,13 @@ private fun Header(
             )
             RateButton(state.thumbs, vm::setThumbs, track("rate"))
             if (ItemFormat.canMarkPlayed(title)) WatchedButton(title, state.played, vm::setPlayed, track("watched"))
+            com.johnw.emberfin.syncplay.WatchTogetherButton(vm.session.account.userName, track("together"))
+        }
+        // "Ends at 10:42 PM" under Play/Resume, from what's left to watch.
+        target?.let { EndsAt.remainingMs(it, resume = (it.userData?.playbackPositionTicks ?: 0) > 0 && ItemFormat.progress(it) != null) }?.let { left ->
+            val now by rememberMinuteClock()
+            Spacer(Modifier.height(8.dp))
+            Text(EndsAt.label(now, left, is24HourClock()), style = EmberfinType.meta, color = Emberfin.colors.muted)
         }
     }
 }
