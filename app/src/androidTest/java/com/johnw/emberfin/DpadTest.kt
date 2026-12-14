@@ -1,0 +1,176 @@
+package com.johnw.emberfin
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.johnw.emberfin.profiles.PinPad
+import com.johnw.emberfin.profiles.TvTextField
+import com.johnw.emberfin.shell.Tab
+import com.johnw.emberfin.shell.TopNav
+import com.johnw.emberfin.ui.ActionButton
+import com.johnw.emberfin.ui.ChoiceDialog
+import com.johnw.emberfin.ui.EmberfinTheme
+import com.johnw.emberfin.ui.PosterTile
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * D-pad behaviour of the shared controls, with no server: focus moves where the remote says and
+ * OK does what it should. Run on the Google TV emulator: `gradlew connectedDebugAndroidTest`.
+ */
+@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+@RunWith(AndroidJUnit4::class)
+class DpadTest {
+    @get:Rule val rule = createComposeRule()
+
+    private fun show(content: @Composable () -> Unit) = rule.setContent { EmberfinTheme { content() } }
+
+    /** Presses [key] on whatever has focus (key events go to the focused node); [inDialog]: the focus inside an open dialog. */
+    private fun press(key: Key, inDialog: Boolean = false) {
+        val focused = if (inDialog) isFocused() and hasAnyAncestor(isDialog()) else isFocused()
+        rule.onNode(focused).performKeyInput { pressKey(key) }
+        rule.waitForIdle()
+    }
+
+    private fun node(text: String): SemanticsNodeInteraction = rule.onNode(hasText(text), useUnmergedTree = false)
+
+    @Test fun topNavMovesBetweenTabsAndOpensOne() {
+        val opened = mutableListOf<Tab>()
+        show {
+            val home = remember { FocusRequester() }
+            TopNav(
+                current = Tab.Home, tabs = listOf(Tab.Home, Tab.Shows, Tab.Movies), profileName = "Test", profileArt = null,
+                onTab = { opened += it }, onSearch = {}, onProfile = {}, onSettings = {}, currentTabRequester = home,
+            )
+            LaunchedEffect(Unit) { home.requestFocus() }
+        }
+        node("Home").assertIsFocused()
+        press(Key.DirectionRight)
+        node("Shows").assertIsFocused()
+        press(Key.DirectionRight)
+        node("Movies").assertIsFocused()
+        press(Key.DirectionLeft)
+        node("Shows").assertIsFocused()
+        press(Key.DirectionCenter)
+        assertEquals(listOf(Tab.Shows), opened)
+    }
+
+    @Test fun tileRowMovesRightAndLeft() {
+        val clicked = mutableListOf<String>()
+        val first = FocusRequester()
+        show {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                itemsIndexed(List(8) { "Title $it" }) { i, title ->
+                    PosterTile(
+                        art = null, title = title, onClick = { clicked += title },
+                        modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                    )
+                }
+            }
+        }
+        // Lazy items exist only after the first layout: focus the first tile then (Home's rows do the same).
+        rule.runOnIdle { first.requestFocus() }
+        node("Title 0").assertIsFocused()
+        press(Key.DirectionRight)
+        press(Key.DirectionRight)
+        node("Title 2").assertIsFocused()
+        press(Key.DirectionLeft)
+        node("Title 1").assertIsFocused()
+        press(Key.DirectionCenter)
+        assertEquals(listOf("Title 1"), clicked)
+    }
+
+    @Test fun pinPadTakesFourDigitsWithTheDpad() {
+        val entered = mutableListOf<String>()
+        show { PinPad(title = "Enter PIN", onComplete = { entered += it; null }, onDismiss = {}) }
+        // Focus starts on 1. The pad: 1 2 3 / 4 5 6 / 7 8 9 / _ 0 <.
+        rule.onNodeWithText("1").assertIsFocused()
+        press(Key.DirectionCenter) // 1
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter) // 2
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter) // 8
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter) // 0
+        assertEquals(listOf("1280"), entered)
+    }
+
+    @Test fun choiceDialogStartsOnTheChoiceAndPicksAnother() {
+        var picked = -1
+        // Opened from a button, as on the library tabs.
+        show {
+            var open by remember { mutableStateOf(false) }
+            val button = remember { FocusRequester() }
+            ActionButton("Sort", onClick = { open = true }, modifier = Modifier.focusRequester(button))
+            LaunchedEffect(Unit) { button.requestFocus() }
+            if (open) ChoiceDialog("Sort", listOf("A–Z", "Recently added", "Rating"), selected = 1, onPick = { picked = it; open = false }, onDismiss = { open = false })
+        }
+        press(Key.DirectionCenter)
+        rule.onNodeWithText("Recently added").assertIsFocused()
+        press(Key.DirectionDown, inDialog = true)
+        rule.onNodeWithText("Rating").assertIsFocused()
+        press(Key.DirectionUp, inDialog = true)
+        press(Key.DirectionUp, inDialog = true)
+        rule.onNodeWithText("A–Z").assertIsFocused()
+        press(Key.DirectionCenter, inDialog = true)
+        assertEquals(0, picked)
+    }
+
+    @Test fun textFieldsLetTheDpadLeaveAndDoneSubmits() {
+        var submitted: String? = null
+        val user = TextFieldState("me")
+        val pass = TextFieldState()
+        show {
+            val first = remember { FocusRequester() }
+            Column {
+                TvTextField(user, placeholder = "Username", modifier = Modifier.focusRequester(first).testTag("user"), imeAction = ImeAction.Next)
+                TvTextField(pass, placeholder = "Password", modifier = Modifier.testTag("pass"), secret = true, onDone = { submitted = "${user.text}/${pass.text}" })
+                ActionButton("Sign in", onClick = { submitted = "button" })
+            }
+            LaunchedEffect(Unit) { first.requestFocus() }
+        }
+        rule.onNodeWithTag("user").assertIsFocused()
+        press(Key.DirectionDown)
+        rule.onNodeWithTag("pass").assertIsFocused()
+        press(Key.DirectionDown)
+        rule.onNodeWithText("Sign in").assertIsFocused()
+        press(Key.DirectionUp)
+        pass.edit { append("pw") }
+        rule.waitForIdle()
+        rule.onNodeWithTag("pass").assertIsFocused().performImeAction()
+        assertEquals("me/pw", submitted)
+    }
+}
