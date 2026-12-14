@@ -69,5 +69,5 @@ fun appModule(app: EmberfinApp) = module {
     viewModel { (itemId: String) -> DetailsViewModel(get(), get<SessionManager>().require(), get(), itemId) }
     viewModel { (personId: String) -> PersonViewModel(get(), get<SessionManager>().require(), personId) }
     viewModel { SearchViewModel(get(), get<SessionManager>().require()) }
-    viewModel { SettingsViewModel(get(), get(), get<SessionManager>().require()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get<SessionManager>().require()) }
 }

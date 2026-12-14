@@ -23,9 +23,11 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
@@ -126,6 +128,42 @@ class DpadTest {
         press(Key.DirectionDown)
         press(Key.DirectionCenter) // 0
         assertEquals(listOf("1280"), entered)
+    }
+
+    @Test fun codePadTakesSixShownDigitsAndKeepsOpenOnAnError() {
+        val entered = mutableListOf<String>()
+        var closed = false
+        show {
+            PinPad(
+                title = "Sign in another device", length = 6, masked = false, success = "Approved",
+                onComplete = { code -> entered += code; if (entered.size == 1) "That code isn't valid" else null },
+                onDismiss = { closed = true },
+            )
+        }
+        rule.onNodeWithText("1").assertIsFocused()
+        // 1 2 3 4 5 6 along the top two rows; the digits show as they're typed.
+        press(Key.DirectionCenter) // 1
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter) // 2
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter) // 3
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter) // 6
+        rule.onAllNodesWithText("6").assertCountEquals(2) // The key and the shown digit.
+        press(Key.DirectionLeft)
+        press(Key.DirectionCenter) // 5
+        press(Key.DirectionLeft)
+        press(Key.DirectionCenter) // 4
+        assertEquals(listOf("123654"), entered)
+        // The error keeps the pad open, cleared for another try.
+        rule.onNodeWithText("That code isn't valid").assertExists()
+        rule.onNodeWithText("4").assertIsFocused()
+        repeat(6) { press(Key.DirectionCenter) }
+        assertEquals(listOf("123654", "444444"), entered)
+        rule.onNodeWithText("Approved").assertExists()
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitForIdle()
+        assertEquals(true, closed)
     }
 
     @Test fun choiceDialogStartsOnTheChoiceAndPicksAnother() {

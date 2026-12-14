@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,24 +43,36 @@ import com.johnw.emberfin.data.PinGuard
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinIcons
 import com.johnw.emberfin.ui.EmberfinType
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
- * A 4-digit PIN pad for the remote (the Streamer's remote has no number keys): a 3×4 keypad,
- * plus the digit keys of a keyboard or `adb shell input text`. [onComplete] gets the PIN when the
- * fourth digit is in and returns an error to show (the pad clears), or null to accept it.
+ * A digit pad for the remote (the Streamer's remote has no number keys): a 3×4 keypad, plus the
+ * digit keys of a keyboard or `adb shell input text`. [onComplete] gets the digits when the last
+ * of [length] is in and returns an error to show (the pad clears and stays open), or null to
+ * accept them. It may suspend (a server call): the pad shows "Checking…" and takes no digits
+ * until it returns. With [success], an accepted entry shows that message and closes the pad
+ * ([onDismiss]) a moment later; without it the caller closes the pad itself.
  */
 @Composable
 fun PinPad(
     title: String,
-    onComplete: (String) -> String?,
+    onComplete: suspend (String) -> String?,
     onDismiss: () -> Unit,
     subtitle: String? = null,
     /** Wall-clock ms until which the pad refuses digits (too many wrong PINs); 0 = open. */
     lockedUntil: Long = 0,
+    length: Int = Pin.LENGTH,
+    /** Dots for a PIN; false shows the digits (a code read off another screen). */
+    masked: Boolean = true,
+    success: String? = null,
 ) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var accepted by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val waitMs = (lockedUntil - now).coerceAtLeast(0)
@@ -72,18 +85,34 @@ fun PinPad(
     }
 
     fun type(d: Char) {
+        if (busy || accepted) return
         if (lockedUntil > System.currentTimeMillis()) { pin = ""; return }
-        if (pin.length >= Pin.LENGTH) return
+        if (pin.length >= length) return
         pin += d
         error = null
-        if (pin.length == Pin.LENGTH) {
+        if (pin.length == length) {
             val entered = pin
-            pin = ""
-            error = onComplete(entered)
+            // Undispatched: a callback that doesn't suspend (a PIN check) finishes before type() returns.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                busy = true
+                val result = try {
+                    onComplete(entered)
+                } finally {
+                    busy = false
+                }
+                pin = ""
+                error = result
+                if (result == null && success != null) {
+                    accepted = true
+                    delay(SUCCESS_SHOWN_MS)
+                    onDismiss()
+                }
+            }
         }
     }
 
     fun erase() {
+        if (busy || accepted) return
         pin = pin.dropLast(1)
     }
 
@@ -110,19 +139,39 @@ fun PinPad(
                 Text(subtitle, style = EmberfinType.meta, color = Emberfin.colors.muted, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                repeat(Pin.LENGTH) { i ->
-                    val filled = i < pin.length
-                    Box(
-                        Modifier.size(16.dp)
-                            .background(if (filled) Emberfin.colors.accent else Color.Transparent, CircleShape)
-                            .border(2.dp, if (filled) Emberfin.colors.accent else Emberfin.colors.muted, CircleShape),
-                    )
+            if (masked) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    repeat(length) { i ->
+                        val filled = i < pin.length
+                        Box(
+                            Modifier.size(16.dp)
+                                .background(if (filled) Emberfin.colors.accent else Color.Transparent, CircleShape)
+                                .border(2.dp, if (filled) Emberfin.colors.accent else Emberfin.colors.muted, CircleShape),
+                        )
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(length) { i ->
+                        val digit = pin.getOrNull(i)
+                        Box(
+                            Modifier.size(30.dp, 38.dp)
+                                .border(2.dp, if (digit != null) Emberfin.colors.accent else Emberfin.colors.muted, RoundedCornerShape(6.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(digit?.toString() ?: "", style = EmberfinType.title, color = Emberfin.colors.onBackground)
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
-            val message = if (waitMs > 0) "Too many wrong PINs. Try again in ${PinGuard.describe(waitMs)}." else error
-            Text(message ?: " ", style = EmberfinType.meta, color = Emberfin.colors.error)
+            val (message, color) = when {
+                accepted -> success to Emberfin.colors.accent
+                busy -> "Checking…" to Emberfin.colors.muted
+                waitMs > 0 -> "Too many wrong PINs. Try again in ${PinGuard.describe(waitMs)}." to Emberfin.colors.error
+                else -> error to Emberfin.colors.error
+            }
+            Text(message ?: " ", style = EmberfinType.meta, color = color, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "<")
             keys.chunked(3).forEach { line ->
@@ -144,6 +193,9 @@ fun PinPad(
     }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
 }
+
+/** How long an accepted entry's [success] message shows before the pad closes. */
+private const val SUCCESS_SHOWN_MS = 1_500L
 
 @Composable
 private fun PadKey(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {

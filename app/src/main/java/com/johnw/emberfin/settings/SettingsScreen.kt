@@ -34,6 +34,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.johnw.emberfin.nav.AppNavigator
+import com.johnw.emberfin.profiles.PinPad
 import com.johnw.emberfin.ui.ChoiceDialog
 import com.johnw.emberfin.ui.Dimens
 import com.johnw.emberfin.ui.Emberfin
@@ -54,6 +55,7 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val server by vm.server.collectAsStateWithLifecycle()
     var choice by remember { mutableStateOf<OpenChoice?>(null) }
+    var approving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     BackHandler { nav.back() }
@@ -86,6 +88,12 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
             }
             item { SettingRow("Kids profiles and PINs", value = "Manage profiles", hint = "On the profile picker", onClick = nav::profiles) }
             item { SettingRow("Add a profile", value = null, onClick = nav::addProfile) }
+            item {
+                SettingRow(
+                    "Sign in another device", value = "Enter a code",
+                    hint = "Enter the Quick Connect code shown on the phone or browser",
+                ) { approving = true }
+            }
             item {
                 SettingRow("Sign out of ${vm.account.userName}", value = null) {
                     choice = OpenChoice("Sign out of ${vm.account.userName} on this TV?", listOf("Sign out", "Cancel"), 1) { i ->
@@ -172,7 +180,21 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
     }
 
     choice?.let { c -> ChoiceDialog(c.title, c.labels, c.selected, onPick = c.onPick, onDismiss = { choice = null }) }
+    if (approving) {
+        PinPad(
+            title = "Sign in another device",
+            subtitle = "Enter the code that Quick Connect shows on the phone or browser. It signs in as ${vm.account.userName}.",
+            length = QUICK_CONNECT_CODE_LENGTH,
+            masked = false,
+            success = "Approved",
+            onComplete = vm::approveQuickConnect,
+            onDismiss = { approving = false },
+        )
+    }
 }
+
+/** Jellyfin's Quick Connect codes are six digits. */
+private const val QUICK_CONNECT_CODE_LENGTH = 6
 
 private fun onOff(v: Boolean) = if (v) "On" else "Off"
 
