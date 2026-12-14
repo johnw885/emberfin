@@ -60,9 +60,13 @@ data class Page(val items: List<BaseItemDto>, val total: Int)
 
 /** Every library read the browse screens make. All calls run on IO. A Koin singleton. */
 class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
-    /** Collection membership per account: 1 + one request per collection, so kept for a while and shared. */
+    /**
+     * Collection membership per account: 1 + one request per collection, so kept for a while and
+     * shared. Once expired, the old map is still used while a background load replaces it, so a
+     * refresh never waits for those requests again after the first.
+     */
     private val membershipCache = SharedLoadCache<String, Map<UUID, BaseItemDto>>(
-        CoroutineScope(SupervisorJob() + Dispatchers.IO), MEMBERSHIP_TTL_MS, clock,
+        CoroutineScope(SupervisorJob() + Dispatchers.IO), MEMBERSHIP_TTL_MS, clock, staleWhileRevalidate = true,
     )
     private val dailyPicks = DailyPicks()
     private val imageTypes = listOf(ImageType.PRIMARY, ImageType.THUMB, ImageType.BACKDROP, ImageType.LOGO)
@@ -279,7 +283,11 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
                 permits.withPermit {
                     optionalIo {
                         s.api.libraryApi.getItems(
-                            GetItemsRequest(userId = s.userId, parentId = set.id, enableImages = false, enableUserData = false),
+                            // Only the ids are used: no fields beyond the server's minimum, no images, user data or count.
+                            GetItemsRequest(
+                                userId = s.userId, parentId = set.id, enableImages = false, enableUserData = false,
+                                enableTotalRecordCount = false,
+                            ),
                         ).content.items.map { it.id to set }
                     }.orEmpty()
                 }
