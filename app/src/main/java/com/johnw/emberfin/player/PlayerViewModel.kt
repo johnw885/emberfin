@@ -21,10 +21,7 @@ import com.johnw.emberfin.playback.SegmentCommand
 import com.johnw.emberfin.playback.SegmentController
 import com.johnw.emberfin.playback.SegmentUi
 import com.johnw.emberfin.playback.StillWatchingPolicy
-import com.johnw.emberfin.playback.StreamFacts
-import com.johnw.emberfin.playback.StreamInfoText
 import com.johnw.emberfin.playback.StreamPlan
-import com.johnw.emberfin.playback.StreamStats
 import com.johnw.emberfin.playback.TrackMemory
 import com.johnw.emberfin.playback.Trickplay
 import com.johnw.emberfin.ui.Art
@@ -42,18 +39,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.mediaSegmentApi
-import org.jellyfin.sdk.api.client.extensions.sessionApi
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
-import org.jellyfin.sdk.model.api.GeneralCommand
-import org.jellyfin.sdk.model.api.GeneralCommandType
 import org.jellyfin.sdk.model.api.MediaStreamType
-import org.jellyfin.sdk.model.api.PlayCommand
-import org.jellyfin.sdk.model.api.PlayRequest
-import org.jellyfin.sdk.model.api.PlaystateCommand
-import org.jellyfin.sdk.model.api.PlaystateRequest
-import org.jellyfin.sdk.model.api.TranscodingInfo
 import org.jellyfin.sdk.model.serializer.toUUID
 
 /**
@@ -74,29 +63,6 @@ data class PlayerArgs(
 }
 
 data class TrackOption(val index: Int, val label: String)
-
-/** One episode in the player's Episodes panel. */
-data class EpisodeCard(
-    val id: String,
-    val number: String,
-    val title: String,
-    val overview: String?,
-    val runtime: String?,
-    val progress: Float?,
-    val played: Boolean,
-    val art: Art?,
-    val current: Boolean,
-)
-
-data class SeasonTab(val id: String, val name: String)
-
-/** The Episodes panel: the series' seasons and the chosen season's episodes. */
-data class EpisodesPanel(
-    val seasons: List<SeasonTab> = emptyList(),
-    val season: Int = 0,
-    val episodes: List<EpisodeCard> = emptyList(),
-    val loading: Boolean = true,
-)
 
 data class PostPlayCard(val id: String, val title: String, val meta: String?, val art: Art?)
 
@@ -172,9 +138,16 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
-    private val _episodes = MutableStateFlow<EpisodesPanel?>(null)
+    private val episodesPanel = EpisodesPanelController(app.library, session, viewModelScope) { item }
     /** Non-null while the Episodes panel is open. */
-    val episodes: StateFlow<EpisodesPanel?> = _episodes.asStateFlow()
+    val episodes: StateFlow<EpisodesPanel?> = episodesPanel.panel
+
+    private val streamInfoPanel = StreamInfoController(controller, api, viewModelScope)
+    /** The stream-info panel's rows while it's open, else null. */
+    val streamInfo: StateFlow<List<Pair<String, String>>?> = streamInfoPanel.rows
+
+    /** Remote control (other clients, media keys, HDMI-CEC); set up in init, after the first load starts. */
+    private val remotePlayback: RemotePlayback
 
     private var item: BaseItemDto? = null
     private var next: BaseItemDto? = null
@@ -194,7 +167,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     /** Titles for the post-play panel, loaded when nothing comes next. */
     private var similar: List<BaseItemDto>? = null
-    private val seasonEpisodes = mutableMapOf<String, List<BaseItemDto>>()
 
     /** Set by the screen while the user scrubs, so skip buttons don't pop up over the seek bar. */
     @Volatile var userSeeking = false
@@ -207,16 +179,36 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                 tick()
             }
         }
-        viewModelScope.launch { app.remote.playstate.collect(::onRemotePlaystate) }
-        viewModelScope.launch { app.remote.commands.collect(::onRemoteCommand) }
-        viewModelScope.launch { app.remote.enqueue.collect(::onRemoteEnqueue) }
+        remotePlayback = RemotePlayback(app.remote, controller, viewModelScope, RemoteHost())
+    }
+
+    /** What remote control may do here (see [RemotePlayback]). */
+    private inner class RemoteHost : RemotePlayback.Host {
+        override fun onInput() = stillWatching.onInput()
+        override val askingStillWatching: Boolean get() = _state.value.stillWatching != null
+        override fun stop() = _state.update { it.copy(finished = true) }
+        override fun continueWatching() = this@PlayerViewModel.continueWatching()
+        override fun advance() = this@PlayerViewModel.advance()
+        override fun previous() = this@PlayerViewModel.previous()
+        override fun selectAudio(index: Int) = this@PlayerViewModel.selectAudio(index)
+        override fun selectSubtitle(index: Int?) = this@PlayerViewModel.selectSubtitle(index)
+        override fun enqueue(itemIds: List<UUID>, next: Boolean): Boolean = queue.enqueue(itemIds, next)
+        override fun onQueueChanged() {
+            val item = item ?: return
+            viewModelScope.launch {
+                next = findNext(item)
+                rebuildSegments(item, controller.plan)
+                _state.update { it.copy(nextTitle = nextTitle()) }
+            }
+        }
+        override fun ping() = _state.update { it.copy(remotePing = it.remotePing + 1) }
     }
 
     private fun play(itemId: UUID, startMs: Long, audioIndex: Int? = null, subtitleIndex: Int? = null) {
         loadJob?.cancel()
         segments = null
         similar = null
-        _episodes.value = null
+        episodesPanel.close()
         if (controller.plan != null) controller.player.playWhenReady = false
         _state.update { PlayerUiState(loading = true, remotePing = it.remotePing) }
         loadJob = viewModelScope.launch {
@@ -431,193 +423,24 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         }
     }
 
-    // --- Episodes panel ---
-
-    fun openEpisodes() {
-        val item = item?.takeIf { it.type == BaseItemKind.EPISODE } ?: return
-        val seriesId = item.seriesId ?: return
-        _episodes.value = EpisodesPanel(loading = true)
-        viewModelScope.launch {
-            val seasons = runCatching { app.library.seasons(session, seriesId) }.getOrDefault(emptyList())
-            val tabs = seasons.map { SeasonTab(it.id.toString(), it.name ?: "Season ${it.indexNumber ?: ""}".trim()) }
-            val current = tabs.indexOfFirst { it.id == (item.seasonId ?: item.parentId)?.toString() }.coerceAtLeast(0)
-            if (_episodes.value == null) return@launch
-            _episodes.value = EpisodesPanel(seasons = tabs, season = current, loading = true)
-            loadSeason(current)
-        }
-    }
-
-    fun closeEpisodes() {
-        _episodes.value = null
-    }
-
-    fun showSeason(index: Int) {
-        val panel = _episodes.value ?: return
-        if (index !in panel.seasons.indices || index == panel.season) return
-        _episodes.value = panel.copy(season = index, episodes = emptyList(), loading = true)
-        loadSeason(index)
-    }
-
-    private fun loadSeason(index: Int) {
-        val item = item ?: return
-        val seriesId = item.seriesId ?: return
-        val season = _episodes.value?.seasons?.getOrNull(index) ?: run {
-            _episodes.update { it?.copy(loading = false) }
-            return
-        }
-        viewModelScope.launch {
-            val list = seasonEpisodes[season.id] ?: runCatching { app.library.episodes(session, seriesId, season.id.toUUID()) }
-                .getOrDefault(emptyList()).also { seasonEpisodes[season.id] = it }
-            val panel = _episodes.value ?: return@launch
-            if (panel.season != index) return@launch
-            _episodes.value = panel.copy(episodes = list.map { it.toCard(item.id) }, loading = false)
-        }
-    }
-
-    private fun BaseItemDto.toCard(currentId: UUID) = EpisodeCard(
-        id = id.toString(),
-        number = indexNumber?.toString() ?: "",
-        title = name.orEmpty(),
-        overview = overview,
-        runtime = ItemFormat.remaining(this) ?: ItemFormat.runtime(runTimeTicks),
-        progress = ItemFormat.progress(this),
-        played = ItemFormat.played(this),
-        art = ItemFormat.landscape(api, this),
-        current = id == currentId,
-    )
-
     /** OK on an episode in the panel: play it (from its resume point) as a fresh queue. */
     fun playEpisode(id: String) {
-        _episodes.value = null
+        episodesPanel.close()
         val target = id.toUUID()
         if (target == item?.id) return
-        seasonEpisodes.clear() // Watched state changes as episodes play.
+        episodesPanel.forget() // Watched state changes as episodes play.
         play(queue.replaceWith(target), queue.startMs)
     }
 
-    // --- Stream info panel (long-press OK or Info) ---
+    fun openEpisodes() = episodesPanel.open()
+    fun closeEpisodes() = episodesPanel.close()
+    fun showSeason(index: Int) = episodesPanel.showSeason(index)
 
-    private val _streamInfo = MutableStateFlow<List<Pair<String, String>>?>(null)
-    /** The panel's rows while it's open, else null. Refreshed every second only while open. */
-    val streamInfo: StateFlow<List<Pair<String, String>>?> = _streamInfo.asStateFlow()
-    private val streamStats = StreamStats().also { it.attachTo(controller.player) }
-    private var streamInfoJob: Job? = null
+    fun toggleStreamInfo() = streamInfoPanel.toggle()
+    fun closeStreamInfo() = streamInfoPanel.close()
 
-    fun toggleStreamInfo() = if (streamInfoJob != null) closeStreamInfo() else openStreamInfo()
-
-    private fun openStreamInfo() {
-        streamInfoJob = viewModelScope.launch {
-            var server: TranscodingInfo? = null
-            var tick = 0
-            while (isActive) {
-                val plan = controller.plan
-                // The server's view of our transcode (copy or encode, and why), every 5 s.
-                if (plan?.isTranscoding == true && tick % 5 == 0) server = serverTranscode() ?: server
-                if (plan?.isTranscoding != true) server = null
-                _streamInfo.value = plan?.let { StreamInfoText.rows(streamFacts(it, server)) } ?: listOf("Play method" to "Loading…")
-                tick++
-                delay(1_000)
-            }
-        }
-    }
-
-    fun closeStreamInfo() {
-        streamInfoJob?.cancel()
-        streamInfoJob = null
-        _streamInfo.value = null
-    }
-
-    private suspend fun serverTranscode(): TranscodingInfo? = runCatching {
-        withContext(Dispatchers.IO) {
-            api.sessionApi.getSessions(deviceId = api.deviceInfo.id).content.firstOrNull()?.transcodingInfo
-        }
-    }.onFailure { Log.w(TAG, "No session info", it) }.getOrNull()
-
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun streamFacts(plan: StreamPlan, server: TranscodingInfo?): StreamFacts {
-        val player = controller.player
-        val video = player.videoFormat
-        val audio = player.audioFormat
-        val dropped = player.videoDecoderCounters?.let { it.ensureUpdated(); it.droppedBufferCount } ?: 0
-        val track = streamStats.audioTrack
-        return StreamFacts(
-            playMethod = plan.playMethod,
-            tier = plan.tier,
-            sourceContainer = plan.container,
-            sourceBitrate = plan.sourceBitrate,
-            transcodeUrl = plan.url.takeIf { plan.isTranscoding },
-            serverTranscode = server,
-            sourceVideo = plan.streams.firstOrNull { it.type == MediaStreamType.VIDEO },
-            sourceAudio = plan.streams.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == controller.audioIndex },
-            videoMime = video?.sampleMimeType,
-            width = video?.width?.takeIf { it > 0 } ?: 0,
-            height = video?.height?.takeIf { it > 0 } ?: 0,
-            frameRate = video?.frameRate?.takeIf { it > 0 } ?: 0f,
-            colorTransfer = video?.colorInfo?.colorTransfer?.takeIf { it != androidx.media3.common.Format.NO_VALUE },
-            videoDecoder = streamStats.videoDecoder,
-            audioMime = audio?.sampleMimeType,
-            audioChannels = audio?.channelCount?.takeIf { it > 0 } ?: 0,
-            audioOutputEncoding = track?.encoding,
-            audioOutputChannels = track?.channelConfig?.let { Integer.bitCount(it) }?.takeIf { it > 0 },
-            audioDecoder = streamStats.audioDecoder,
-            droppedFrames = dropped,
-            bandwidthBps = streamStats.bandwidthBps,
-        )
-    }
-
-    // --- Remote control: another Jellyfin client (a phone) driving this player ---
-
-    private fun onRemotePlaystate(request: PlaystateRequest) {
-        stillWatching.onInput()
-        val player = controller.player
-        when (request.command) {
-            PlaystateCommand.STOP -> _state.update { it.copy(finished = true) }
-            PlaystateCommand.PAUSE -> controller.setPlaying(false)
-            PlaystateCommand.UNPAUSE -> resumeFromRemote()
-            PlaystateCommand.PLAY_PAUSE -> if (player.playWhenReady) controller.setPlaying(false) else resumeFromRemote()
-            PlaystateCommand.SEEK -> request.seekPositionTicks?.let { controller.seekTo(it / 10_000) }
-            PlaystateCommand.REWIND -> controller.seekTo(player.currentPosition - REMOTE_SKIP_MS)
-            PlaystateCommand.FAST_FORWARD -> controller.seekTo(player.currentPosition + REMOTE_SKIP_MS)
-            PlaystateCommand.NEXT_TRACK -> if (_state.value.stillWatching != null) continueWatching() else advance()
-            PlaystateCommand.PREVIOUS_TRACK -> previous()
-        }
-        _state.update { it.copy(remotePing = it.remotePing + 1) }
-    }
-
-    /** Media keys and HDMI-CEC: input like any key, and Play answers "still watching?" like Continue. */
-    override fun onSessionPlayPause(play: Boolean): Boolean {
-        stillWatching.onInput()
-        if (!play || _state.value.stillWatching == null) return false
-        continueWatching()
-        return true
-    }
-
-    /** Unpause from a phone also answers a waiting "still watching?" prompt. */
-    private fun resumeFromRemote() {
-        if (_state.value.stillWatching != null) continueWatching() else controller.setPlaying(true)
-    }
-
-    private fun onRemoteCommand(command: GeneralCommand) {
-        stillWatching.onInput()
-        val index = command.arguments.get("Index")?.toIntOrNull() ?: return
-        when (command.name) {
-            GeneralCommandType.SET_AUDIO_STREAM_INDEX -> selectAudio(index)
-            GeneralCommandType.SET_SUBTITLE_STREAM_INDEX -> selectSubtitle(index.takeIf { it >= 0 })
-            else -> return
-        }
-        _state.update { it.copy(remotePing = it.remotePing + 1) }
-    }
-
-    /** "Play next" / "Play last" from another client while something plays. */
-    private fun onRemoteEnqueue(request: PlayRequest) {
-        if (!queue.enqueue(request.itemIds.orEmpty(), next = request.playCommand == PlayCommand.PLAY_NEXT)) return
-        val item = item ?: return
-        viewModelScope.launch {
-            next = findNext(item)
-            rebuildSegments(item, controller.plan)
-            _state.update { it.copy(nextTitle = nextTitle()) }
-        }
-    }
+    /** Media keys and HDMI-CEC (see [RemotePlayback.onSessionPlayPause]). */
+    override fun onSessionPlayPause(play: Boolean): Boolean = remotePlayback.onSessionPlayPause(play)
 
     fun clearNotice() = _state.update { it.copy(notice = null) }
 
@@ -739,7 +562,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     companion object {
         private const val TAG = "PlayerViewModel"
         private const val TICK_MS = 250L
-        private const val REMOTE_SKIP_MS = 10_000L
         /** Previous within this much of the start goes to the previous item; later, it restarts this one. */
         private const val PREVIOUS_WINDOW_MS = 10_000L
 
