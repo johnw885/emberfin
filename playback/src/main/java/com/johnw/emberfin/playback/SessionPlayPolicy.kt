@@ -23,4 +23,14 @@ object SessionPlayPolicy {
         play -> SessionPlayAction.PLAY
         else -> SessionPlayAction.PAUSE
     }
+
+    /**
+     * Whether playback starts when the refresh-rate hold ends, after [action]: Play during the hold
+     * (even one that began paused, like a SyncPlay load) starts it then; anything else keeps [current].
+     */
+    fun resumeAfterHold(current: Boolean, action: SessionPlayAction): Boolean = when (action) {
+        SessionPlayAction.KEEP_WAITING -> true
+        SessionPlayAction.CANCEL_HOLD -> false
+        else -> current
+    }
 }

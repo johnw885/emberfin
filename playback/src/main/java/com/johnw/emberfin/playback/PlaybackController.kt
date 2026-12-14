@@ -134,6 +134,11 @@ class PlaybackController(
     /** Set while playback waits for the TV to finish a refresh-rate switch (see [holdForDisplaySwitch]). */
     private var displayHold: Job? = null
     private var displayListener: DisplayManager.DisplayListener? = null
+    /** Whether playback starts when the hold ends: it was playing (or Play was pressed during the hold). */
+    private var resumeAfterHold = false
+    private val _holdingForDisplay = MutableStateFlow(false)
+    /** True while playback waits for the TV's refresh-rate switch; SyncPlay reports Ready only after it. */
+    val holdingForDisplay: StateFlow<Boolean> = _holdingForDisplay.asStateFlow()
 
     private val _displayMode = MutableStateFlow(0)
     /**
@@ -223,11 +228,15 @@ class PlaybackController(
      * meanwhile is lost: the first lines of dialogue, and the receiver may miss the start of the
      * Dolby bitstream. So playback waits for the switch, then a moment for the TV, then starts.
      * Gives up waiting after [FrameRatePolicy.SWITCH_TIMEOUT_MS] (the TV may refuse the mode).
+     * Runs for a paused load too (a SyncPlay group loads paused): then it stays paused afterwards,
+     * and [holdingForDisplay] keeps the group waiting until the TV is back.
      */
     private fun holdForDisplaySwitch(targetMode: Int) {
-        if (displayHold != null || !player.playWhenReady) return
+        if (displayHold != null) return
         val dm = displays ?: return
-        player.playWhenReady = false
+        resumeAfterHold = player.playWhenReady
+        if (player.playWhenReady) player.playWhenReady = false
+        _holdingForDisplay.value = true
         val started = System.currentTimeMillis()
         var changedAt: Long? = null
         val l = object : DisplayManager.DisplayListener {
@@ -250,8 +259,8 @@ class PlaybackController(
                 delay(100)
             }
             val switched = changedAt?.let { "switched after ${it - started} ms" } ?: "didn't switch"
-            Log.i(TAG, "Display $switched; playing after ${System.currentTimeMillis() - started} ms")
-            endDisplayHold(resume = true)
+            Log.i(TAG, "Display $switched; ${if (resumeAfterHold) "playing" else "ready"} after ${System.currentTimeMillis() - started} ms")
+            endDisplayHold(resume = resumeAfterHold)
         }
     }
 
@@ -261,6 +270,7 @@ class PlaybackController(
         val hold = displayHold ?: return
         displayHold = null
         hold.cancel()
+        _holdingForDisplay.value = false
         if (resume && !released) player.playWhenReady = true
     }
 
@@ -363,7 +373,9 @@ class PlaybackController(
     private fun onSessionPlayPause(play: Boolean) {
         if (released) return
         val handled = listener.onSessionPlayPause(play)
-        when (SessionPlayPolicy.decide(play, holdingForDisplay = displayHold != null, handledByScreen = handled)) {
+        val action = SessionPlayPolicy.decide(play, holdingForDisplay = displayHold != null, handledByScreen = handled)
+        resumeAfterHold = SessionPlayPolicy.resumeAfterHold(resumeAfterHold, action)
+        when (action) {
             SessionPlayAction.HANDLED, SessionPlayAction.KEEP_WAITING -> Unit
             SessionPlayAction.CANCEL_HOLD -> endDisplayHold(resume = false)
             SessionPlayAction.PLAY -> setPlaying(true)

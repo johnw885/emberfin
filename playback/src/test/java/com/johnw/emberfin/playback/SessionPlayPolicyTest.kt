@@ -21,4 +21,23 @@ class SessionPlayPolicyTest {
         assertEquals(SessionPlayAction.HANDLED, SessionPlayPolicy.decide(play = true, holdingForDisplay = false, handledByScreen = true))
         assertEquals(SessionPlayAction.HANDLED, SessionPlayPolicy.decide(play = true, holdingForDisplay = true, handledByScreen = true))
     }
+
+    @Test fun `a hold that began paused stays paused`() {
+        assertEquals(false, SessionPlayPolicy.resumeAfterHold(current = false, SessionPlayAction.HANDLED))
+    }
+
+    @Test fun `play during a paused hold starts playback when the hold ends`() {
+        val action = SessionPlayPolicy.decide(play = true, holdingForDisplay = true, handledByScreen = false)
+        assertEquals(true, SessionPlayPolicy.resumeAfterHold(current = false, action))
+    }
+
+    @Test fun `pause during a playing hold stays paused`() {
+        val action = SessionPlayPolicy.decide(play = false, holdingForDisplay = true, handledByScreen = false)
+        assertEquals(false, SessionPlayPolicy.resumeAfterHold(current = true, action))
+    }
+
+    @Test fun `play and pause outside a hold leave the hold flag alone`() {
+        assertEquals(true, SessionPlayPolicy.resumeAfterHold(current = true, SessionPlayAction.PAUSE))
+        assertEquals(false, SessionPlayPolicy.resumeAfterHold(current = false, SessionPlayAction.PLAY))
+    }
 }
