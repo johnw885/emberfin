@@ -12,8 +12,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,10 +35,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
@@ -221,23 +227,25 @@ fun AddProfileScreen(firstRun: Boolean, onDone: () -> Unit, onBack: () -> Unit, 
 
 @Composable
 private fun ServerStep(state: AddState, firstRun: Boolean, onConnect: (String) -> Unit) {
-    var url by remember(state.url) { mutableStateOf(state.url) }
+    val url = rememberTextFieldState(state.url)
+    // The view model fills in the last server (or a debug default) once it has read it.
+    LaunchedEffect(state.url) { if (url.text.toString() != state.url) url.setTextAndPlaceCursorAtEnd(state.url) }
     val button = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { button.requestFocus() } }
     Text(if (firstRun) "Welcome" else "Add a profile", style = EmberfinType.headline, color = Emberfin.colors.onBackground)
     Spacer(Modifier.height(6.dp))
     Text("Enter your Jellyfin server's address", style = EmberfinType.body, color = Emberfin.colors.muted)
     Spacer(Modifier.height(24.dp))
-    TvTextField(url, { url = it }, placeholder = "http://server:8096", keyboard = KeyboardType.Uri, onDone = { onConnect(url) })
+    TvTextField(url, placeholder = "http://server:8096", keyboard = KeyboardType.Uri, onDone = { onConnect(url.text.toString()) })
     Spacer(Modifier.height(18.dp))
-    ActionButton(if (state.busy) "Connecting…" else "Connect", onClick = { onConnect(url) }, modifier = Modifier.focusRequester(button))
+    ActionButton(if (state.busy) "Connecting…" else "Connect", onClick = { onConnect(url.text.toString()) }, modifier = Modifier.focusRequester(button))
     if (state.local.isNotEmpty()) {
         Spacer(Modifier.height(26.dp))
         Text("Servers on your network", style = EmberfinType.meta, color = Emberfin.colors.muted)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             state.local.forEach { server ->
-                ActionButton(server.name, onClick = { url = server.address; onConnect(server.address) })
+                ActionButton(server.name, onClick = { url.setTextAndPlaceCursorAtEnd(server.address); onConnect(server.address) })
             }
         }
     }
@@ -292,24 +300,27 @@ private fun QuickConnectStep(step: AddStep.QuickConnect, onRetry: () -> Unit) {
 
 @Composable
 private fun PasswordStep(step: AddStep.Password, busy: Boolean, onSignIn: (String, String) -> Unit) {
-    var user by remember(step) { mutableStateOf(step.username) }
-    var pass by remember(step) { mutableStateOf("") }
+    val user = remember(step) { TextFieldState(step.username) }
+    val pass = remember(step) { TextFieldState() }
     val userField = remember { FocusRequester() }
     LaunchedEffect(step) { runCatching { userField.requestFocus() } }
     Text("Sign in to ${step.server.name}", style = EmberfinType.headline, color = Emberfin.colors.onBackground)
     Spacer(Modifier.height(24.dp))
-    TvTextField(user, { user = it }, placeholder = "Username", modifier = Modifier.focusRequester(userField), imeAction = ImeAction.Next)
+    TvTextField(user, placeholder = "Username", modifier = Modifier.focusRequester(userField), imeAction = ImeAction.Next)
     Spacer(Modifier.height(12.dp))
-    TvTextField(pass, { pass = it }, placeholder = "Password", keyboard = KeyboardType.Password, secret = true, onDone = { onSignIn(user, pass) })
+    TvTextField(pass, placeholder = "Password", keyboard = KeyboardType.Password, secret = true, onDone = { onSignIn(user.text.toString(), pass.text.toString()) })
     Spacer(Modifier.height(18.dp))
-    ActionButton(if (busy) "Signing in…" else "Sign in", onClick = { onSignIn(user, pass) })
+    ActionButton(if (busy) "Signing in…" else "Sign in", onClick = { onSignIn(user.text.toString(), pass.text.toString()) })
 }
 
-/** A D-pad friendly text field: white border when focused; OK opens the on-screen keyboard. */
+/**
+ * A D-pad friendly text field on [TextFieldState]: white border when focused; OK opens the
+ * on-screen keyboard. [ImeAction.Done] (and Go) runs [onDone]; [ImeAction.Next] keeps the default
+ * (focus moves to the next field). [secret] masks the text ([BasicSecureTextField]).
+ */
 @Composable
 fun TvTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
+    state: TextFieldState,
     placeholder: String,
     modifier: Modifier = Modifier,
     keyboard: KeyboardType = KeyboardType.Text,
@@ -319,26 +330,45 @@ fun TvTextField(
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(6.dp)
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = EmberfinType.title.copy(color = Emberfin.colors.onBackground, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-        cursorBrush = SolidColor(Emberfin.colors.accent),
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = imeAction),
-        keyboardActions = KeyboardActions(onDone = { onDone() }, onGo = { onDone() }),
-        modifier = modifier
-            .width(460.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .background(Emberfin.colors.surface, shape)
-            .border(if (focused) 2.5.dp else 1.dp, if (focused) Color.White else Emberfin.colors.faint, shape)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        decorationBox = { inner ->
-            androidx.compose.foundation.layout.Box {
-                if (value.isEmpty()) Text(placeholder, style = EmberfinType.title.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = Emberfin.colors.faint)
-                inner()
-            }
-        },
-    )
+    val textStyle = EmberfinType.title.copy(color = Emberfin.colors.onBackground, fontWeight = FontWeight.Medium)
+    val keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = imeAction)
+    val onKeyboardAction: KeyboardActionHandler? = if (imeAction == ImeAction.Next) null else KeyboardActionHandler { hideKeyboard ->
+        onDone()
+        hideKeyboard()
+    }
+    val decorator = TextFieldDecorator { inner ->
+        Box {
+            if (state.text.isEmpty()) Text(placeholder, style = EmberfinType.title.copy(fontWeight = FontWeight.Normal), color = Emberfin.colors.faint)
+            inner()
+        }
+    }
+    val fieldModifier = modifier
+        .width(460.dp)
+        .onFocusChanged { focused = it.isFocused }
+        .background(Emberfin.colors.surface, shape)
+        .border(if (focused) 2.5.dp else 1.dp, if (focused) Color.White else Emberfin.colors.faint, shape)
+        .padding(horizontal = 16.dp, vertical = 12.dp)
+    val cursor = SolidColor(Emberfin.colors.accent)
+    if (secret) {
+        BasicSecureTextField(
+            state = state,
+            modifier = fieldModifier,
+            textStyle = textStyle,
+            keyboardOptions = keyboardOptions,
+            onKeyboardAction = onKeyboardAction,
+            cursorBrush = cursor,
+            decorator = decorator,
+        )
+    } else {
+        BasicTextField(
+            state = state,
+            modifier = fieldModifier,
+            textStyle = textStyle,
+            keyboardOptions = keyboardOptions,
+            onKeyboardAction = onKeyboardAction,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            cursorBrush = cursor,
+            decorator = decorator,
+        )
+    }
 }
