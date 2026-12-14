@@ -73,6 +73,7 @@ class HomeViewModel(
     }
 
     fun refresh() = launchRefresh {
+        val started = android.os.SystemClock.elapsedRealtime()
         val wasKids = kids
         kids = sessions.lock(session.account).first().kids
         if (kids != wasKids) _state.value = HomeState()
@@ -81,6 +82,8 @@ class HomeViewModel(
         watchNext.publish(session, rows.firstOrNull { it.key == KEY_RESUME }?.items.orEmpty(), rows.firstOrNull { it.key == KEY_NEXT_UP }?.items.orEmpty())
         val pick = Billboard.pick(_state.value.billboard, featured)
         _state.value = HomeState(billboard = pick.show, rows = rows, loading = false)
+        // Before/after timing of the network work on the TV: `adb logcat -s EmberfinHome`.
+        android.util.Log.d(TAG, "Home refresh ${android.os.SystemClock.elapsedRealtime() - started} ms, ${rows.size} rows${if (kids) " (kids)" else ""}")
         cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
     }
 
@@ -199,6 +202,7 @@ class HomeViewModel(
         optional(null) { fetch() }?.takeIf { it.isNotEmpty() }?.let { RowUi(key, title, style, it) }
 
     companion object {
+        private const val TAG = "EmberfinHome"
         const val KEY_RESUME = "resume"
         const val KEY_NEXT_UP = "nextup"
         const val KEY_MY_LIST = "mylist"
