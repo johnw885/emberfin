@@ -87,4 +87,20 @@ class ItemFormatTest {
         assertNull(ItemFormat.progress(at(99.9)))
         assertTrue((ItemFormat.progress(at(50.0)) ?: 0f) in 0.49f..0.51f)
     }
+
+    private fun season(index: Int?) = BaseItemDto(id = UUID(0L, (index ?: 99).toLong() + 10), type = BaseItemKind.SEASON, indexNumber = index)
+
+    @Test fun `default season skips specials`() {
+        assertEquals(1, ItemFormat.defaultSeasonIndex(listOf(season(0), season(1), season(2))))
+        assertEquals(0, ItemFormat.defaultSeasonIndex(listOf(season(1), season(2), season(0))))
+    }
+
+    @Test fun `default season with only specials or none is 0`() {
+        assertEquals(0, ItemFormat.defaultSeasonIndex(listOf(season(0))))
+        assertEquals(0, ItemFormat.defaultSeasonIndex(emptyList()))
+    }
+
+    @Test fun `default season treats a missing number as a real season`() {
+        assertEquals(1, ItemFormat.defaultSeasonIndex(listOf(season(0), season(null))))
+    }
 }

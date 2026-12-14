@@ -83,7 +83,9 @@ class DetailsViewModel(
                     }
                     val seasons = seasonsLoad.await()
                     val seasonIndex = target?.seasonId?.let { sid -> seasons.indexOfFirst { it.id == sid } }?.takeIf { it >= 0 }
-                        ?: _state.value.seasonIndex.coerceAtMost((seasons.size - 1).coerceAtLeast(0))
+                        // No next episode: on first load skip "Specials"; on a reload keep the season shown.
+                        ?: if (_state.value.seasons.isEmpty()) ItemFormat.defaultSeasonIndex(seasons)
+                        else _state.value.seasonIndex.coerceAtMost((seasons.size - 1).coerceAtLeast(0))
                     _state.update {
                         it.copy(
                             title = title, seasons = seasons, seasonIndex = seasonIndex,
