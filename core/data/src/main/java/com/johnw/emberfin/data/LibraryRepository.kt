@@ -331,6 +331,17 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         }
     }
 
+    /**
+     * The film after [movie] in its collection (see [CollectionOrder]), or null: not a film, in no
+     * collection, or the collection's last film. A film in several collections uses the one
+     * [collectionMembership] maps it to.
+     */
+    suspend fun nextInCollection(s: ActiveSession, movie: BaseItemDto): BaseItemDto? {
+        if (movie.type != BaseItemKind.MOVIE) return null
+        val set = collectionMembership(s)[movie.id] ?: return null
+        return CollectionOrder.next(children(s, set), movie.id)
+    }
+
     /** Sets the user's thumbs rating (see [Thumbs]); returns the server's new user data. */
     suspend fun setThumbs(s: ActiveSession, itemId: UUID, thumbs: Thumbs): UserItemDataDto = io {
         val api = s.api.userDataApi

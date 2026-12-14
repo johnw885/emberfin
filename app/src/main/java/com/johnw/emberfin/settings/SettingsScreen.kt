@@ -125,7 +125,7 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
 
             // Everything below is this profile's own (see AppSettings).
             section("${vm.account.userName.ifBlank { "This profile" }}'s settings")
-            item { SettingRow("Autoplay next episode", onOff(s.autoplayNext)) { vm.update { it.copy(autoplayNext = !it.autoplayNext) } } }
+            item { SettingRow("Autoplay the next episode or film", onOff(s.autoplayNext)) { vm.update { it.copy(autoplayNext = !it.autoplayNext) } } }
             item {
                 SettingRow("Ask \"Are you still watching?\"", onOff(s.stillWatching), hint = "After 3 episodes or 2 hours without pressing anything") {
                     vm.update { it.copy(stillWatching = !it.stillWatching) }

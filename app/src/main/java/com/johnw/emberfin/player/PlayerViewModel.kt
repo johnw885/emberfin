@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException as Media3Error
 import com.johnw.emberfin.EmberfinApp
 import com.johnw.emberfin.data.isUnreachable
+import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.playback.AndroidDeviceCapabilities
 import com.johnw.emberfin.playback.AudioTrackPolicy
 import com.johnw.emberfin.playback.DeviceProfileBuilder
@@ -79,6 +80,8 @@ data class PlayerUiState(
     val notice: String? = null,
     val segment: SegmentUi = SegmentUi.None,
     val nextTitle: String? = null,
+    /** What [nextTitle] is: an episode (or anything else), or false for a film ("Next Film"). */
+    val nextIsEpisode: Boolean = true,
     val audioTracks: List<TrackOption> = emptyList(),
     val subtitleTracks: List<TrackOption> = emptyList(),
     val selectedAudio: Int? = null,
@@ -199,7 +202,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             viewModelScope.launch {
                 next = findNext(item)
                 rebuildSegments(item, controller.plan)
-                _state.update { it.copy(nextTitle = nextTitle()) }
+                _state.update { it.copy(nextTitle = nextTitle(), nextIsEpisode = nextIsEpisode()) }
             }
         }
         override fun ping() = _state.update { it.copy(remotePing = it.remotePing + 1) }
@@ -251,7 +254,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                     withContext(Dispatchers.IO) { api.mediaSegmentApi.getItemSegments(itemId).content.items.map(Segment::from) }
                 }.onFailure { Log.w(TAG, "No media segments", it) }.getOrDefault(emptyList())
                 rebuildSegments(item, plan)
-                _state.update { it.copy(nextTitle = nextTitle()) }
+                _state.update { it.copy(nextTitle = nextTitle(), nextIsEpisode = nextIsEpisode()) }
                 if (next == null) loadSimilar(item)
             } catch (e: CancellationException) {
                 throw e
@@ -268,13 +271,22 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         return stream != null && !AudioTrackPolicy.isBanned(stream.codec)
     }
 
-    /** The next thing to play: the queue's next item, else (for an episode) the series' next episode. */
+    /**
+     * The next thing to play: the queue's next item, else (for an episode) the series' next
+     * episode, else (for a film) the next film in its collection. Plays from its resume point.
+     */
     private suspend fun findNext(item: BaseItemDto): BaseItemDto? {
-        queue.peekNext?.let { id -> return runCatching { app.library.item(api, userId, id) }.getOrNull() }
-        return runCatching { app.library.nextEpisode(api, userId, item) }.getOrNull()
+        queue.peekNext?.let { id -> return runCatchingCancellable { app.library.item(api, userId, id) }.getOrNull() }
+        if (item.type == BaseItemKind.MOVIE) {
+            return runCatchingCancellable { app.library.nextInCollection(session, item) }
+                .onFailure { Log.w(TAG, "No next film in the collection", it) }.getOrNull()
+        }
+        return runCatchingCancellable { app.library.nextEpisode(api, userId, item) }.getOrNull()
     }
 
     private fun nextTitle(): String? = next?.let { n -> titles(n).let { (t, s) -> s ?: t } }
+
+    private fun nextIsEpisode(): Boolean = next?.type != BaseItemKind.MOVIE
 
     private fun rebuildSegments(item: BaseItemDto, plan: StreamPlan?) {
         val durationMs = (item.runTimeTicks ?: plan?.runTimeTicks ?: 0L) / 10_000

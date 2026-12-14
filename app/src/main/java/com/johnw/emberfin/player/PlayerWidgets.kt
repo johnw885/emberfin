@@ -88,7 +88,7 @@ fun BoxScope.PlayerOverlay(
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (state.isEpisode) OverlayButton("Episodes", focus == PlayerFocus.EPISODES)
             OverlayButton("Audio & Subtitles", focus == PlayerFocus.AUDIO_SUBS)
-            if (state.nextTitle != null) OverlayButton("Next Episode", focus == PlayerFocus.NEXT_EPISODE)
+            if (state.nextTitle != null) OverlayButton(if (state.nextIsEpisode) "Next Episode" else "Next Film", focus == PlayerFocus.NEXT_EPISODE)
             Spacer(Modifier.weight(1f))
             Text(state.methodLabel, color = EmberfinColors.Muted, fontSize = 14.sp)
             EndsAtLabel(durationMs, positionMs)
@@ -181,11 +181,11 @@ fun BoxScope.SegmentPills(state: PlayerUiState, focused: Boolean, overlayVisible
                     .background(Color(0xE61B2127), RoundedCornerShape(8.dp))
                     .padding(20.dp),
             ) {
-                Text("Next Episode", color = EmberfinColors.Muted, fontSize = 16.sp)
+                Text(if (state.nextIsEpisode) "Next Episode" else "Next Film", color = EmberfinColors.Muted, fontSize = 16.sp)
                 state.nextTitle?.let { Text(it, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 Spacer(Modifier.height(14.dp))
                 val remaining = seg.remainingMs
-                val label = if (remaining != null) "Playing in ${(remaining + 999) / 1000}" else "Play Next Episode"
+                val label = if (remaining != null) "Playing in ${(remaining + 999) / 1000}" else if (state.nextIsEpisode) "Play Next Episode" else "Play Next Film"
                 Box(
                     Modifier
                         .background(if (focused) Color.White else IdleFill, RoundedCornerShape(6.dp))
