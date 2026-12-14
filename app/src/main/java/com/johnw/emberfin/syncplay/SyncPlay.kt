@@ -4,7 +4,7 @@ import android.util.Log
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.SessionManager
-import kotlinx.coroutines.CancellationException
+import com.johnw.emberfin.data.runCatchingCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,6 +80,8 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
 
     private var groupSession: ActiveSession? = null
     private var listenJob: Job? = null
+    /** The socket [listenJob] reads, so a stale listener's failure can't end a newer group. */
+    @Volatile private var listenSocket: SyncPlaySocket? = null
 
     init {
         scope.launch {
@@ -108,7 +110,7 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
 
     fun leaveQuietly() {
         if (!inGroup && groupSession == null) return
-        scope.launch { runCatching { leave() }.onFailure { Log.w(TAG, "Leave failed", it) } }
+        scope.launch { runCatchingCancellable { leave() }.onFailure { Log.w(TAG, "Leave failed", it) } }
     }
 
     /** Play from Details while in a group: the group plays it (resume point when [startMs] < 0). */
@@ -136,22 +138,28 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
 
     /**
      * The group normally arrives as a GroupJoined update; if that's missed, [match] picks it from
-     * the server's group list (newest first), so the button still says we're in it.
+     * the server's group list (newest first), so the button still says we're in it. A join that
+     * fails (or is cancelled) part way drops the listener and the half-set group session again.
      */
     private suspend fun enter(match: (GroupInfoDto) -> Boolean, call: suspend (ActiveSession) -> Unit) {
         val s = sessions.current.value ?: error("No active profile")
         if (inGroup) leave()
         groupSession = s
-        listen(s)
-        syncClock(s)
-        io { call(s) }
-        if (withTimeoutOrNull(JOIN_WAIT_MS) { group.first { it != null } } == null) {
-            val found = io { s.api.syncPlayApi.syncPlayGetGroups().content }
-                .filter { match(it) && s.account.userName in it.participants }
-                .maxByOrNull { it.lastUpdatedAt }
-                ?: error("The server didn't confirm the group")
-            Log.w(TAG, "No GroupJoined update; took the group from the server's list")
-            _group.value = SyncGroup(found.groupId, found.groupName, found.participants)
+        try {
+            listen(s)
+            syncClock(s)
+            io { call(s) }
+            if (withTimeoutOrNull(JOIN_WAIT_MS) { group.first { it != null } } == null) {
+                val found = io { s.api.syncPlayApi.syncPlayGetGroups().content }
+                    .filter { match(it) && s.account.userName in it.participants }
+                    .maxByOrNull { it.lastUpdatedAt }
+                    ?: error("The server didn't confirm the group")
+                Log.w(TAG, "No GroupJoined update; took the group from the server's list")
+                _group.value = SyncGroup(found.groupId, found.groupName, found.participants)
+            }
+        } catch (e: Throwable) {
+            clear()
+            throw e
         }
     }
 
@@ -159,22 +167,30 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
     private suspend fun listen(s: ActiveSession) {
         listenJob?.cancel()
         val socket = SyncPlaySocket()
+        listenSocket = socket
         val baseUrl = s.api.baseUrl ?: error("No server address")
         listenJob = scope.launch {
             coroutineScope {
                 launch {
-                    socket.messages(baseUrl, sessions.authorizationHeader()).collect { m ->
-                        when (m) {
-                            is SyncPlayGroupUpdateMessage -> m.data?.let(::onUpdate)
-                            is SyncPlayCommandMessage -> m.data?.let { Log.i(TAG, "Command ${it.command}"); _commands.emit(it) }
-                            else -> Unit
+                    try {
+                        socket.messages(baseUrl, sessions.authorizationHeader()).collect { m ->
+                            when (m) {
+                                is SyncPlayGroupUpdateMessage -> m.data?.let(::onUpdate)
+                                is SyncPlayCommandMessage -> m.data?.let { Log.i(TAG, "Command ${it.command}"); _commands.emit(it) }
+                                else -> Unit
+                            }
                         }
+                    } catch (e: SocketRejected) {
+                        // Without the socket the group's commands never arrive: end the group rather than
+                        // stay in it deaf (the others would wait for a Ready that never comes).
+                        Log.w(TAG, "Server refused the SyncPlay socket (HTTP ${e.code}); ending the group")
+                        if (listenSocket === socket) onSocketRejected()
                     }
                 }
                 launch {
                     while (true) {
                         delay(CLOCK_SYNC_MS)
-                        runCatching { syncClock(s) }
+                        runCatchingCancellable { syncClock(s) }
                     }
                 }
             }
@@ -187,7 +203,7 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
         when (update) {
             is SyncPlayGroupJoinedUpdate -> {
                 update.data.let { _group.value = SyncGroup(it.groupId, it.groupName, it.participants) }
-                groupSession?.let { s -> scope.launch { runCatching { syncClock(s) } } }
+                groupSession?.let { s -> scope.launch { runCatchingCancellable { syncClock(s) } } }
             }
             is SyncPlayUserJoinedUpdate -> _group.value = _group.value?.let { g -> g.copy(participants = g.participants + update.data) }
             is SyncPlayUserLeftUpdate -> _group.value = _group.value?.let { g -> g.copy(participants = g.participants - update.data) }
@@ -217,14 +233,24 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
     private fun clear() {
         endGroup()
         groupSession = null
+        listenSocket = null
         listenJob?.cancel()
         listenJob = null
+    }
+
+    /** Ends the group after the server refused our socket; tells the server we left, if it still listens. */
+    private fun onSocketRejected() {
+        val s = groupSession
+        clear()
+        if (s != null) scope.launch {
+            runCatchingCancellable { io { s.api.syncPlayApi.syncPlayLeaveGroup() } }.onFailure { Log.w(TAG, "Leave after refused socket failed", it) }
+        }
     }
 
     /** A few `GetUtcTime` round trips; keeps the fastest one's offset and tells the group our latency. */
     private suspend fun syncClock(s: ActiveSession) {
         val samples = (1..CLOCK_SAMPLES).mapNotNull {
-            runCatching {
+            runCatchingCancellable {
                 io {
                     val sent = System.currentTimeMillis()
                     val r = s.api.systemApi.getUtcTime().content
@@ -237,13 +263,13 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
         offsetMs = best.offsetMs
         Log.i(TAG, "Clock offset ${best.offsetMs} ms, round trip ${best.roundTripMs} ms")
         // Only in a group: before the join, the server answers a ping with NotInGroup.
-        if (inGroup) runCatching { io { s.api.syncPlayApi.syncPlayPing(PingRequestDto(best.roundTripMs.coerceAtLeast(0))) } }
+        if (inGroup) runCatchingCancellable { io { s.api.syncPlayApi.syncPlayPing(PingRequestDto(best.roundTripMs.coerceAtLeast(0))) } }
     }
 
     private fun send(call: suspend (ActiveSession) -> Unit) {
         val s = groupSession ?: return
         scope.launch {
-            runCatching { io { call(s) } }.onFailure { if (it !is CancellationException) Log.w(TAG, "SyncPlay request failed", it) }
+            runCatchingCancellable { io { call(s) } }.onFailure { Log.w(TAG, "SyncPlay request failed", it) }
         }
     }
 

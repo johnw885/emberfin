@@ -1,5 +1,6 @@
 package com.johnw.emberfin.playback
 
+import com.johnw.emberfin.data.runCatchingCancellable
 import android.util.Log
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +19,7 @@ import org.jellyfin.sdk.model.api.PlaybackProgressInfo
 import org.jellyfin.sdk.model.api.PlaybackStartInfo
 import org.jellyfin.sdk.model.api.PlaybackStopInfo
 import org.jellyfin.sdk.model.api.RepeatMode
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Runs jobs one at a time, in the order [submit] was called (from one thread). Reports used to be
@@ -37,6 +39,21 @@ class SerialQueue(private val scope: CoroutineScope, private val dispatcher: Cor
 }
 
 /**
+ * Keeps only the newest value while one is waiting to be handled. [offer] says whether the caller
+ * must schedule a job (none is pending); that job's [take] gets the newest value offered so far.
+ * So a slow server sees one progress report per free slot, never a backlog of stale ones.
+ */
+class Latest<T : Any> {
+    private val pending = AtomicReference<T?>(null)
+
+    /** Stores [value] in place of any older one; true when no job is pending for it yet. */
+    fun offer(value: T): Boolean = pending.getAndSet(value) == null
+
+    /** The newest value, which is then gone (null when there's none). */
+    fun take(): T? = pending.getAndSet(null)
+}
+
+/**
  * Reports `Sessions/Playing`, `/Progress` and `/Stopped` for one stream, in order, and ends the
  * server's transcode when a transcoded stream stops. Failures are logged and swallowed: a
  * reporting hiccup must never stop playback. Calls return at once; the requests run in [scope],
@@ -47,6 +64,10 @@ class ProgressReporter(private val api: ApiClient, private val plan: StreamPlan,
 
     /** Set by [stop]: later progress reports are dropped. */
     @Volatile private var stopped = false
+
+    private data class Progress(val positionMs: Long, val paused: Boolean, val audioIndex: Int?, val subtitleIndex: Int?)
+    /** Progress waiting for its queue job: while one waits (the server is slow), newer reports replace it. */
+    private val progress = Latest<Progress>()
 
     fun start(positionMs: Long, paused: Boolean) {
         queue.submit {
@@ -73,7 +94,10 @@ class ProgressReporter(private val api: ApiClient, private val plan: StreamPlan,
 
     fun progress(positionMs: Long, paused: Boolean, audioIndex: Int?, subtitleIndex: Int?) {
         if (stopped) return
+        if (!progress.offer(Progress(positionMs, paused, audioIndex, subtitleIndex))) return
         queue.submit {
+            // The newest position by now, not necessarily this call's.
+            val p = progress.take() ?: return@submit
             report("progress") {
                 api.sessionApi.reportPlaybackProgress(
                     PlaybackProgressInfo(
@@ -81,11 +105,11 @@ class ProgressReporter(private val api: ApiClient, private val plan: StreamPlan,
                         itemId = plan.itemId,
                         mediaSourceId = plan.mediaSourceId,
                         playSessionId = plan.playSessionId,
-                        audioStreamIndex = audioIndex,
-                        subtitleStreamIndex = subtitleIndex,
-                        isPaused = paused,
+                        audioStreamIndex = p.audioIndex,
+                        subtitleStreamIndex = p.subtitleIndex,
+                        isPaused = p.paused,
                         isMuted = false,
-                        positionTicks = positionMs.toTicks(),
+                        positionTicks = p.positionMs.toTicks(),
                         playMethod = plan.playMethod,
                         repeatMode = RepeatMode.REPEAT_NONE,
                         playbackOrder = PlaybackOrder.DEFAULT,
@@ -131,7 +155,7 @@ class ProgressReporter(private val api: ApiClient, private val plan: StreamPlan,
 
     /** Runs on the queue's IO thread already. */
     private suspend fun report(what: String, block: suspend () -> Unit) {
-        runCatching { block() }.onFailure { Log.w(TAG, "Playback $what report failed", it) }
+        runCatchingCancellable { block() }.onFailure { Log.w(TAG, "Playback $what report failed", it) }
     }
 
     companion object {

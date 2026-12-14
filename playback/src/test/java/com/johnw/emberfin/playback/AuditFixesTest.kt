@@ -32,6 +32,36 @@ class AuditFixesTest {
         assertEquals(listOf("start:begin", "start:end", "progress", "stop"), log)
     }
 
+    // --- Latest: progress coalesces while the queue is busy ---
+
+    @Test fun `only one job is scheduled while one is pending, and it gets the newest value`() {
+        val latest = Latest<Int>()
+        assertTrue(latest.offer(1))
+        assertFalse(latest.offer(2))
+        assertFalse(latest.offer(3))
+        assertEquals(3, latest.take())
+        assertEquals(null, latest.take())
+        assertTrue(latest.offer(4))
+        assertEquals(4, latest.take())
+    }
+
+    @Test fun `progress behind a slow report goes out once, with the newest position`() = runBlocking {
+        val sent = Collections.synchronizedList(mutableListOf<String>())
+        val queue = SerialQueue(this, Dispatchers.Default)
+        val latest = Latest<Long>()
+        val gate = CompletableDeferred<Unit>()
+        fun progress(ms: Long) {
+            if (!latest.offer(ms)) return
+            queue.submit { latest.take()?.let { sent += "progress:$it" } }
+        }
+        val jobs = mutableListOf(queue.submit { gate.await(); sent += "start" })
+        progress(10_000); progress(20_000); progress(30_000)
+        jobs += queue.submit { sent += "stop" }
+        gate.complete(Unit)
+        jobs.joinAll()
+        assertEquals(listOf("start", "progress:30000", "stop"), sent)
+    }
+
     // --- Errors in a stream's last seconds count as its end ---
 
     @Test fun `error in the last seconds is the end`() {

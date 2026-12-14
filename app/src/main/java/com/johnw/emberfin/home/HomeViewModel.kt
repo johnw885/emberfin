@@ -7,13 +7,17 @@ import com.johnw.emberfin.browse.RowStyle
 import com.johnw.emberfin.browse.RowUi
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.CachedRow
+import com.johnw.emberfin.data.CachedScreen
+import com.johnw.emberfin.data.DailyPicks
 import com.johnw.emberfin.data.Season
 import com.johnw.emberfin.data.Seasons
 import com.johnw.emberfin.data.CollectionGrouping
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.Recommendations
 import com.johnw.emberfin.data.SessionManager
+import com.johnw.emberfin.data.ScreenCacheKeys
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.watchnext.WatchNext
 import kotlinx.coroutines.flow.first
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.isUnreachable
@@ -48,18 +52,19 @@ class HomeViewModel(
     private val cache: RowCache,
     private val sessions: SessionManager,
     versions: UserDataVersion,
+    private val watchNext: WatchNext,
 ) : BrowseViewModel(library, session, versions) {
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
     /** Kids mode (read on every refresh, so turning it on or off in Settings applies on return). */
     private var kids = false
-    private val cacheKey get() = com.johnw.emberfin.data.ScreenCacheKeys.home(session.account.key, kids)
-    private val watchNext: com.johnw.emberfin.watchnext.WatchNext by org.koin.java.KoinJavaComponent.inject(com.johnw.emberfin.watchnext.WatchNext::class.java)
+    private val cacheKey get() = ScreenCacheKeys.home(session.account.key, kids)
 
     init {
         viewModelScope.launch {
             kids = sessions.lock(session.account).first().kids
             cache.load(cacheKey)?.let { cached ->
+                seedDaily(cached)
                 if (_state.value.rows.isEmpty()) {
                     _state.value = HomeState(
                         billboard = cached.billboard,
@@ -73,6 +78,7 @@ class HomeViewModel(
     }
 
     fun refresh() = launchRefresh {
+        val started = android.os.SystemClock.elapsedRealtime()
         val wasKids = kids
         kids = sessions.lock(session.account).first().kids
         if (kids != wasKids) _state.value = HomeState()
@@ -81,6 +87,8 @@ class HomeViewModel(
         watchNext.publish(session, rows.firstOrNull { it.key == KEY_RESUME }?.items.orEmpty(), rows.firstOrNull { it.key == KEY_NEXT_UP }?.items.orEmpty())
         val pick = Billboard.pick(_state.value.billboard, featured)
         _state.value = HomeState(billboard = pick.show, rows = rows, loading = false)
+        // Before/after timing of the network work on the TV: `adb logcat -s EmberfinHome`.
+        android.util.Log.d(TAG, "Home refresh ${android.os.SystemClock.elapsedRealtime() - started} ms, ${rows.size} rows${if (kids) " (kids)" else ""}")
         cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
     }
 
@@ -176,9 +184,12 @@ class HomeViewModel(
         val kinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)
         val all = optional(emptyList()) { library.genres(session, kinds) }.filter { allow(it.name.orEmpty()) }
         val top = all.sortedByDescending { (it.movieCount ?: 0) + (it.seriesCount ?: 0) + (it.childCount ?: 0) }.take(8)
-        val seed = LocalDate.now().toEpochDay().toInt()
-        top.shuffled(kotlin.random.Random(seed)).take(3).map { g ->
-            async { row("genre/${g.id}", g.name.orEmpty(), RowStyle.Poster) { library.byGenre(session, g.id, kinds) } }
+        val day = today().toEpochDay()
+        top.shuffled(kotlin.random.Random(day.toInt())).take(3).map { g ->
+            async {
+                val key = "genre/${g.id}"
+                row(key, g.name.orEmpty(), RowStyle.Poster) { library.daily(session, dailyKey(key), day) { library.byGenre(session, g.id, kinds) } }
+            }
         }.awaitAll().filterNotNull()
     }
 
@@ -192,13 +203,30 @@ class HomeViewModel(
 
     private suspend fun seasonRow(season: Season, membership: suspend () -> Map<UUID, BaseItemDto>): RowUi? =
         row(season.key, season.title, RowStyle.Poster) {
-            CollectionGrouping.collapse(library.seasonal(session, season), membership(), season.minCollectionMembers)
+            val titles = library.daily(session, dailyKey(season.key), today().toEpochDay()) { library.seasonal(session, season) }
+            CollectionGrouping.collapse(titles, membership(), season.minCollectionMembers)
         }
+
+    /**
+     * Rows kept in the day's order (genre and seasonal rows; see [LibraryRepository.daily]), and
+     * seeding those picks from a screen cached earlier today, so an app restart keeps the order too.
+     */
+    private fun isDaily(rowKey: String) = rowKey.startsWith("genre/") || Seasons.ALL.any { it.key == rowKey }
+    private fun dailyKey(rowKey: String) = "home/$rowKey"
+
+    private fun seedDaily(cached: CachedScreen) {
+        val day = today()
+        if (!DailyPicks.savedOn(day, cached.savedAt)) return
+        cached.rows.filter { isDaily(it.key) }.forEach {
+            library.seedDaily(session.account.key, dailyKey(it.key), day.toEpochDay(), it.items.map { item -> item.id })
+        }
+    }
 
     private suspend fun row(key: String, title: String, style: RowStyle, fetch: suspend () -> List<BaseItemDto>): RowUi? =
         optional(null) { fetch() }?.takeIf { it.isNotEmpty() }?.let { RowUi(key, title, style, it) }
 
     companion object {
+        private const val TAG = "EmberfinHome"
         const val KEY_RESUME = "resume"
         const val KEY_NEXT_UP = "nextup"
         const val KEY_MY_LIST = "mylist"

@@ -11,12 +11,16 @@ import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.search.DeepLinks
+import com.johnw.emberfin.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,6 +33,10 @@ import org.jellyfin.sdk.model.api.BaseItemDto
  * refreshes and after the player's stop report (the counter in [UserDataVersion]); cleared when no
  * profile is active. Finished titles and other profiles' titles are removed. A tile opens
  * `emberfin://play/<id>`, which resumes it.
+ *
+ * Off by default (Settings → This TV): Google TV shows Watch Next programs only from partner apps,
+ * so a sideloaded build publishes for nothing. While off nothing is published or fetched, and
+ * switching it off (or starting with it off) removes the programs already there.
  */
 @OptIn(FlowPreview::class)
 class WatchNext(
@@ -36,19 +44,33 @@ class WatchNext(
     private val sessions: SessionManager,
     private val library: LibraryRepository,
     versions: UserDataVersion,
+    private val settings: SettingsStore,
     private val scope: CoroutineScope,
 ) {
     private val lock = Mutex()
 
+    private val enabled: Boolean get() = settings.snapshot(null).watchNext
+
     init {
-        scope.launch { sessions.current.collect { if (it == null) publishSafely(emptyList()) } }
-        scope.launch { versions.version.drop(1).debounce(REFRESH_DELAY_MS).collect { refresh() } }
+        scope.launch { sessions.current.collect { if (it == null && enabled) publishSafely(emptyList()) } }
+        scope.launch { versions.version.drop(1).debounce(REFRESH_DELAY_MS).collect { if (enabled) refresh() } }
+        scope.launch {
+            settings.settings(null).map { it.watchNext }.distinctUntilChanged().collect { on ->
+                if (on) {
+                    refresh()
+                } else {
+                    Log.i(TAG, "Watch Next is off: clearing")
+                    publishSafely(emptyList())
+                }
+            }
+        }
     }
 
-    /** Home loaded these rows: publish them (no extra server calls). */
+    /** Home loaded these rows: publish them (no extra server calls). Nothing while the setting is off. */
     fun publish(session: ActiveSession, resume: List<BaseItemDto>, nextUp: List<BaseItemDto>) {
+        if (!enabled) return
         scope.launch {
-            if (sessions.current.value?.account?.key != session.account.key) return@launch
+            if (sessions.current.value?.account?.key != session.account.key || !enabled) return@launch
             publishSafely(WatchNextPlanner.entries(resume, nextUp, System.currentTimeMillis(), { image(session, it) }))
         }
     }
@@ -56,12 +78,12 @@ class WatchNext(
     /** Reads the active profile's rows from the server and publishes them. */
     private suspend fun refresh() {
         val session = sessions.current.value ?: return
-        val entries = runCatching {
+        val entries = runCatchingCancellable {
             val resume = library.resume(session)
             val nextUp = library.nextUp(session)
             WatchNextPlanner.entries(resume, nextUp, System.currentTimeMillis(), { image(session, it) })
         }.onFailure { Log.w(TAG, "Couldn't load the rows", it) }.getOrNull() ?: return
-        if (sessions.current.value?.account?.key != session.account.key) return
+        if (sessions.current.value?.account?.key != session.account.key || !enabled) return
         publishSafely(entries)
     }
 
@@ -70,7 +92,7 @@ class WatchNext(
 
     private suspend fun publishSafely(entries: List<WatchNextEntry>) = lock.withLock {
         withContext(Dispatchers.IO) {
-            runCatching { apply(entries) }.onFailure { Log.w(TAG, "Watch Next update failed", it) }
+            runCatchingCancellable { apply(entries) }.onFailure { Log.w(TAG, "Watch Next update failed", it) }
         }
     }
 

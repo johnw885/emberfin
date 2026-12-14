@@ -2,6 +2,7 @@ package com.johnw.emberfin.data
 
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
 import java.time.LocalDate
 import java.time.Month
 
@@ -93,4 +94,22 @@ object Seasons {
     val ALL = listOf(CHRISTMAS, HALLOWEEN)
 
     fun active(date: LocalDate, kids: Boolean): List<Season> = ALL.filter { it.isOn(date) && (it.forKids || !kids) }
+}
+
+/**
+ * Movie collections play on: the film after another in its collection (box set), by release.
+ * Only films count (a set may also hold series or episodes). Films without a release date or
+ * year go after the dated ones, in the order they came; a tie keeps the given order.
+ */
+object CollectionOrder {
+    fun next(children: List<BaseItemDto>, id: UUID): BaseItemDto? {
+        val films = children.filter { it.type == BaseItemKind.MOVIE }.distinctBy { it.id }
+            .sortedWith(compareBy(nullsLast()) { releaseKey(it) })
+        val at = films.indexOfFirst { it.id == id }
+        return if (at < 0) null else films.getOrNull(at + 1)
+    }
+
+    /** Release date, else 1 January of the production year, else null (unknown). */
+    private fun releaseKey(item: BaseItemDto): LocalDate? =
+        item.premiereDate?.toLocalDate() ?: item.productionYear?.let { LocalDate.of(it, 1, 1) }
 }

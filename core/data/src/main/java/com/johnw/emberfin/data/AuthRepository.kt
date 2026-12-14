@@ -20,6 +20,30 @@ sealed interface QuickConnectState {
     data object Expired : QuickConnectState
 }
 
+/** Why approving another device's Quick Connect code failed; [message] is what the TV shows. */
+enum class QuickConnectError(val message: String) {
+    INVALID_CODE("That code isn't valid or has expired. Check it, or get a new one on the other device."),
+    DISABLED("Quick Connect is off on this server. An administrator can turn it on in the server's settings."),
+    UNREACHABLE("Can't reach the server. Check that it's running, then try again."),
+    FAILED("The server didn't approve the code. Try again."),
+    ;
+
+    companion object {
+        /**
+         * A failed Authorize call in a viewer's terms. The server answers 404 for a code it doesn't
+         * know (wrong, or expired and forgotten) and 401/403 when Quick Connect is off.
+         */
+        fun of(status: Int?, unreachable: Boolean): QuickConnectError = when {
+            unreachable -> UNREACHABLE
+            status == 400 || status == 404 -> INVALID_CODE
+            status == 401 || status == 403 -> DISABLED
+            else -> FAILED
+        }
+
+        fun of(e: Throwable): QuickConnectError = of((e as? InvalidStatusException)?.status, e.isUnreachable())
+    }
+}
+
 /** Signs users in (Quick Connect or password) and returns the [Account] to save. */
 class AuthRepository(private val factory: JellyfinClientFactory) {
     /**
@@ -50,6 +74,20 @@ class AuthRepository(private val factory: JellyfinClientFactory) {
         val auth = api.authenticateWithQuickConnect(QuickConnectDto(secret = approved.secret)).content
         emit(QuickConnectState.SignedIn(auth.toAccount(server)))
     }.flowOn(Dispatchers.IO)
+
+    /**
+     * Approves the Quick Connect [code] another device (a phone app, a browser) shows, signing it
+     * in as [s]'s user. Null when approved, else why not.
+     */
+    suspend fun authorizeQuickConnect(s: ActiveSession, code: String): QuickConnectError? = withContext(Dispatchers.IO) {
+        val api = s.api.authenticationApi
+        val result = runCatchingCancellable {
+            // Asked first: with Quick Connect off the Authorize answer can't be told from a bad code.
+            if (!api.getQuickConnectEnabled().content) return@runCatchingCancellable QuickConnectError.DISABLED
+            if (api.authorizeQuickConnect(code = code, userId = s.userId).content) null else QuickConnectError.FAILED
+        }
+        result.getOrElse { QuickConnectError.of(it) }
+    }
 
     suspend fun signIn(server: ServerInfo, username: String, password: String): Account = withContext(Dispatchers.IO) {
         val auth = factory.create(server.url).authenticationApi

@@ -35,6 +35,8 @@ android {
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
+        // D-pad UI tests (src/androidTest): connectedDebugAndroidTest on an emulator, no server needed.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -134,4 +136,11 @@ dependencies {
     implementation(libs.androidx.tvprovider)
 
     testImplementation(libs.junit)
+
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    // The empty activity createComposeRule() hosts its content in (debug builds only).
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

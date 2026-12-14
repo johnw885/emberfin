@@ -54,4 +54,11 @@ class SyncPlayLogicTest {
         assertFalse(SyncCommands.needsSeek(10_000, 10_800))
         assertTrue(SyncCommands.needsSeek(10_000, 11_200))
     }
+
+    @Test fun `socket retries after a lost connection but not after a 4xx`() {
+        assertTrue(SyncPlaySocket.shouldRetry(java.io.IOException("Connection reset")))
+        assertTrue(SyncPlaySocket.shouldRetry(java.net.ProtocolException("Expected HTTP 101 response but was '502 Bad Gateway'")))
+        assertFalse(SyncPlaySocket.shouldRetry(SocketRejected(401)))
+        assertFalse(SyncPlaySocket.shouldRetry(SocketRejected(403)))
+    }
 }

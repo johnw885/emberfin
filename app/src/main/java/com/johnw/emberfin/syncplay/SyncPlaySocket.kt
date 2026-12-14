@@ -18,6 +18,9 @@ import okhttp3.WebSocketListener
 import org.jellyfin.sdk.api.client.util.ApiSerializer
 import org.jellyfin.sdk.model.api.OutboundWebSocketMessage
 
+/** The server refused the socket with an HTTP 4xx (token revoked, no access): retrying can't help. */
+class SocketRejected(val code: Int) : Exception("The server refused the socket (HTTP $code)")
+
 /**
  * SyncPlay's own connection to the server's WebSocket. The SDK's socket hands messages over
  * through a StateFlow, which keeps only the latest one, so of a burst (the server sends
@@ -52,7 +55,14 @@ class SyncPlaySocket(private val client: OkHttpClient = com.johnw.emberfin.data.
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                channel.close(t)
+                val code = response?.code
+                if (code != null && code in 400..499) {
+                    val rejected = SocketRejected(code)
+                    opened.completeExceptionally(rejected)
+                    channel.close(rejected)
+                } else {
+                    channel.close(t)
+                }
             }
         })
         // The server drops a socket that stays quiet past its keep-alive timeout (60 s by default).
@@ -66,6 +76,10 @@ class SyncPlaySocket(private val client: OkHttpClient = com.johnw.emberfin.data.
     }
         .buffer(Channel.UNLIMITED)
         .retryWhen { cause, attempt ->
+            if (!shouldRetry(cause)) {
+                Log.w(TAG, "Socket refused; not retrying", cause)
+                return@retryWhen false
+            }
             Log.w(TAG, "Socket lost (attempt ${attempt + 1})", cause)
             delay(RETRY_MS * (attempt + 1).coerceAtMost(6))
             true
@@ -77,6 +91,9 @@ class SyncPlaySocket(private val client: OkHttpClient = com.johnw.emberfin.data.
         private const val KEEP_ALIVE_MS = 25_000L
         private const val RETRY_MS = 2_000L
         private const val NORMAL_CLOSURE = 1000
+
+        /** A lost socket is retried (network, server restart); one the server refused with a 4xx isn't. */
+        fun shouldRetry(cause: Throwable): Boolean = cause !is SocketRejected
 
         /** `http://host:8096/jf` → `ws://host:8096/jf/socket`. Pure, so it's unit-tested. */
         fun socketUrl(baseUrl: String): String {

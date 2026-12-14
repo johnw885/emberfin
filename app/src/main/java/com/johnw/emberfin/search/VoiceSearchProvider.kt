@@ -9,13 +9,14 @@ import android.net.Uri
 import android.util.Log
 import com.johnw.emberfin.EmberfinApp
 import com.johnw.emberfin.data.ImageUrls
+import com.johnw.emberfin.data.runCatchingCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Google TV / Android TV global search ("find The Expanse on Emberfin"): answers the system's
- * `search_suggest_query` with the server's search for the active profile (or the only saved,
- * unlocked one). Each row opens `emberfin://item/<id>`, the title's Details page.
+ * `search_suggest_query` with the server's search for the active profile (or else the most
+ * recently used profile without a PIN). Each row opens `emberfin://item/<id>`, the title's Details page.
  * Readable only by apps holding GLOBAL_SEARCH (the system search).
  */
 class VoiceSearchProvider : ContentProvider() {
@@ -30,9 +31,10 @@ class VoiceSearchProvider : ContentProvider() {
         val app = context?.applicationContext as? EmberfinApp ?: return cursor
         val rows = runBlocking {
             withTimeoutOrNull(TIMEOUT_MS) {
-                runCatching {
-                    val session = app.sessions.current.value ?: run { app.sessions.restore(); app.sessions.current.value }
-                        ?: return@runCatching emptyList()
+                runCatchingCancellable {
+                    // Never restore(): that would activate a profile behind the UI's back. A PIN-locked
+                    // profile's titles stay out of system search until someone unlocks it.
+                    val session = app.sessions.backgroundSession() ?: return@runCatchingCancellable emptyList()
                     val items = app.library.search(session, term, limit = limit * 2)
                     VoiceSearchRows.from(items, { ImageUrls.landscape(session.api, it)?.url ?: ImageUrls.poster(session.api, it)?.url }, limit)
                 }.onFailure { Log.w(TAG, "Search failed", it) }.getOrDefault(emptyList())

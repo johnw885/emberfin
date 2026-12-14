@@ -54,6 +54,13 @@ object ItemFormat {
         return data.unplayedItemCount == 0 && episodes > 0
     }
 
+    /**
+     * The season a series page opens on when there's no next episode to point at: the first real
+     * season, not "Specials" (season 0, which Jellyfin sorts first). Only specials: 0.
+     */
+    fun defaultSeasonIndex(seasons: List<BaseItemDto>): Int =
+        seasons.indexOfFirst { it.indexNumber != 0 }.takeIf { it >= 0 } ?: 0
+
     /** Things that can be marked watched or unwatched by hand. */
     fun canMarkPlayed(item: BaseItemDto): Boolean = item.type in Markable
 

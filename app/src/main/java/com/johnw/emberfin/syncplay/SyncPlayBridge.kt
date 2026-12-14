@@ -106,12 +106,15 @@ class SyncPlayBridge(
         }
     }
 
-    /** Sends Ready once the player can play (state READY), whether or not it had to buffer. */
+    /**
+     * Sends Ready once the player can play (state READY), whether or not it had to buffer, and the
+     * TV isn't mid refresh-rate switch (the group would start while the screen is blank).
+     */
     private fun awaitReady() {
         readyWatch?.cancel()
         readyWatch = scope.launch {
             delay(READY_POLL_MS)
-            while (isActive && player.playbackState != Player.STATE_READY) delay(READY_POLL_MS)
+            while (isActive && (player.playbackState != Player.STATE_READY || controller.holdingForDisplay.value)) delay(READY_POLL_MS)
             Log.i(TAG, "Ready at ${player.currentPosition} ms, playing=${player.playWhenReady}")
             sync.ready(player.currentPosition, player.playWhenReady)
         }

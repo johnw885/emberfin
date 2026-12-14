@@ -15,6 +15,7 @@ import com.johnw.emberfin.data.db.EmberfinDatabase
 import com.johnw.emberfin.data.db.RoomRowCache
 import com.johnw.emberfin.details.DetailsViewModel
 import com.johnw.emberfin.details.PersonViewModel
+import com.johnw.emberfin.details.ThemeMusic
 import com.johnw.emberfin.home.HomeViewModel
 import com.johnw.emberfin.library.GridKind
 import com.johnw.emberfin.library.GridViewModel
@@ -28,6 +29,8 @@ import com.johnw.emberfin.settings.SettingsStore
 import com.johnw.emberfin.settings.SettingsViewModel
 import com.johnw.emberfin.shell.MainViewModel
 import com.johnw.emberfin.shell.Tab
+import com.johnw.emberfin.syncplay.SyncPlay
+import com.johnw.emberfin.watchnext.WatchNext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
@@ -53,18 +56,18 @@ fun appModule(app: EmberfinApp) = module {
     single { PreviewPlayer(get()) }
     single { SeriesTracks(get<EmberfinDatabase>().seriesTracks()) }
     single { RemoteControl(get(), get(), get()) }
-    single(createdAtStart = true) { com.johnw.emberfin.watchnext.WatchNext(get(), get(), get(), get(), get()) }
-    single { com.johnw.emberfin.details.ThemeMusic(get(), get(), get()) }
-    single { com.johnw.emberfin.syncplay.SyncPlay(get(), get(), get()) }
+    single(createdAtStart = true) { WatchNext(get(), get(), get(), get(), get(), get()) }
+    single { ThemeMusic(get(), get(), get()) }
+    single { SyncPlay(get(), get(), get()) }
 
     viewModel { ProfilesViewModel(get(), get()) }
     viewModel { AddProfileViewModel(get(), get(), get()) }
     viewModel { MainViewModel(get(), get<SessionManager>().require(), get()) }
-    viewModel { HomeViewModel(get(), get<SessionManager>().require(), get(), get(), get()) }
+    viewModel { HomeViewModel(get(), get<SessionManager>().require(), get(), get(), get(), get()) }
     viewModel { (tab: Tab) -> LibraryTabViewModel(get(), get<SessionManager>().require(), get(), get(), tab) }
     viewModel { (kind: GridKind) -> GridViewModel(get(), get<SessionManager>().require(), get(), kind) }
     viewModel { (itemId: String) -> DetailsViewModel(get(), get<SessionManager>().require(), get(), itemId) }
     viewModel { (personId: String) -> PersonViewModel(get(), get<SessionManager>().require(), personId) }
     viewModel { SearchViewModel(get(), get<SessionManager>().require()) }
-    viewModel { SettingsViewModel(get(), get(), get<SessionManager>().require()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get<SessionManager>().require()) }
 }

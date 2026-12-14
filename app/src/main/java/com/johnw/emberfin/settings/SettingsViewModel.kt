@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.BuildConfig
 import com.johnw.emberfin.data.Account
 import com.johnw.emberfin.data.ActiveSession
+import com.johnw.emberfin.data.AuthRepository
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.playback.FrameRateMode
 import com.johnw.emberfin.playback.PlaybackSettings
@@ -73,6 +74,7 @@ data class ServerLine(val name: String, val version: String?)
 class SettingsViewModel(
     private val store: SettingsStore,
     private val sessions: SessionManager,
+    private val auth: AuthRepository,
     val session: ActiveSession,
 ) : ViewModel() {
     val account: Account = session.account
@@ -98,6 +100,9 @@ class SettingsViewModel(
     fun update(change: (AppSettings) -> AppSettings) {
         viewModelScope.launch { store.update(account.key, change) }
     }
+
+    /** Approves another device's Quick Connect code as this profile. Null when approved, else the error to show. */
+    suspend fun approveQuickConnect(code: String): String? = auth.authorizeQuickConnect(session, code)?.message
 
     /** Signs this profile out. Returns whether other profiles remain on the device. */
     suspend fun signOut(): Boolean {

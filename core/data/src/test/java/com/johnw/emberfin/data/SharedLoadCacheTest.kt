@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -62,6 +63,45 @@ class SharedLoadCacheTest {
             assertEquals("boom", e.message)
         }
         assertEquals(5, c.get("k") { 5 })
+    }
+
+    private fun swrCache() = SharedLoadCache<String, Int>(scope, ttlMs = 1_000, clock = { now }, staleWhileRevalidate = true)
+
+    @Test fun staleValueIsServedWhileOneBackgroundLoadRuns() = runBlocking {
+        val c = swrCache()
+        assertEquals(1, c.get("k") { 1 })
+        now = 1_000
+        val loads = AtomicInteger()
+        val gate = CompletableDeferred<Unit>()
+        val reload: suspend () -> Int = { loads.incrementAndGet(); gate.await(); 2 }
+        assertEquals(1, c.get("k", reload))
+        assertEquals(1, c.get("k", reload))
+        while (loads.get() == 0) yield()
+        gate.complete(Unit)
+        withTimeout(5_000) { while (c.get("k") { 99 } != 2) yield() }
+        assertEquals(1, loads.get())
+        // The new value's lifetime starts at its reload.
+        now = 1_999
+        assertEquals(2, c.get("k") { 3 })
+    }
+
+    @Test fun aFailedBackgroundLoadKeepsTheStaleValueAndRetries() = runBlocking {
+        val c = swrCache()
+        assertEquals(1, c.get("k") { 1 })
+        now = 1_000
+        val failed = CompletableDeferred<Unit>()
+        assertEquals(1, c.get("k") { try { throw IllegalStateException("boom") } finally { failed.complete(Unit) } })
+        failed.await()
+        val retried = AtomicInteger()
+        withTimeout(5_000) { while (c.get("k") { retried.incrementAndGet(); 4 } != 4) yield() }
+        assertTrue(retried.get() >= 1)
+    }
+
+    @Test fun withoutStaleWhileRevalidateAnExpiredValueWaitsForTheLoad() = runBlocking {
+        val c = cache()
+        assertEquals(1, c.get("k") { 1 })
+        now = 1_000
+        assertEquals(2, c.get("k") { 2 })
     }
 
     @Test fun aCancelledCallerDoesNotCancelTheSharedLoad() = runBlocking {

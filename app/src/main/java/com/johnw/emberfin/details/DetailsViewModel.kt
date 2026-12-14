@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryRepository
+import com.johnw.emberfin.data.SeriesPlayTarget
 import com.johnw.emberfin.data.Thumbs
 import com.johnw.emberfin.data.UserDataVersion
 import kotlinx.coroutines.CancellationException
@@ -79,11 +80,13 @@ class DetailsViewModel(
                     val target = when {
                         !isSeries -> title
                         opened.type == BaseItemKind.EPISODE && _state.value.playTarget == null -> opened
-                        else -> runCatching { library.nextUp(session, limit = 1, seriesId = title.id).firstOrNull() }.getOrNull()
+                        else -> seriesTarget(title.id)
                     }
                     val seasons = seasonsLoad.await()
                     val seasonIndex = target?.seasonId?.let { sid -> seasons.indexOfFirst { it.id == sid } }?.takeIf { it >= 0 }
-                        ?: _state.value.seasonIndex.coerceAtMost((seasons.size - 1).coerceAtLeast(0))
+                        // No next episode: on first load skip "Specials"; on a reload keep the season shown.
+                        ?: if (_state.value.seasons.isEmpty()) ItemFormat.defaultSeasonIndex(seasons)
+                        else _state.value.seasonIndex.coerceAtMost((seasons.size - 1).coerceAtLeast(0))
                     _state.update {
                         it.copy(
                             title = title, seasons = seasons, seasonIndex = seasonIndex,
@@ -101,6 +104,14 @@ class DetailsViewModel(
                 _state.update { it.copy(error = com.johnw.emberfin.home.loadError("this title", e)) }
             }
         }
+    }
+
+    /** A series' Play: the half-watched episode or Next Up, whichever was played more recently ([SeriesPlayTarget]). */
+    private suspend fun seriesTarget(seriesId: org.jellyfin.sdk.model.UUID): BaseItemDto? = coroutineScope {
+        val resumable = async { runCatching { library.resume(session, limit = 1, seriesId = seriesId).firstOrNull() }.getOrNull() }
+        val nextUp = async { runCatching { library.nextUp(session, limit = 1, seriesId = seriesId, includeResumable = true).firstOrNull() }.getOrNull() }
+        val lastFinished = async { runCatching { library.lastFinishedEpisode(session, seriesId) }.getOrNull() }
+        SeriesPlayTarget.choose(resumable.await(), nextUp.await(), lastFinished.await())
     }
 
     /** A collection or playlist: its items, and Play starts the first one not watched yet. */
