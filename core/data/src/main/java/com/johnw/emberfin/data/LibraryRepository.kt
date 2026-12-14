@@ -76,14 +76,22 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         s.api.userViewApi.getUserViews(userId = s.userId).content.items
     }
 
-    suspend fun resume(s: ActiveSession, limit: Int = 24): List<BaseItemDto> = io {
+    /** Continue Watching, most recently played first; [seriesId] limits it to that series' episodes. */
+    suspend fun resume(s: ActiveSession, limit: Int = 24, seriesId: UUID? = null): List<BaseItemDto> = io {
         s.api.libraryApi.getResumeItems(
             GetResumeItemsRequest(
                 userId = s.userId, limit = limit, mediaTypes = listOf(MediaType.VIDEO), fields = listFields,
+                parentId = seriesId, includeItemTypes = seriesId?.let { listOf(BaseItemKind.EPISODE) },
                 enableUserData = true, enableImageTypes = imageTypes, imageTypeLimit = 1,
             ),
         ).content.items
     }
+
+    /** The series' episode watched to the end most recently (its date tells Next Up's age), or null. */
+    suspend fun lastFinishedEpisode(s: ActiveSession, seriesId: UUID): BaseItemDto? = items(
+        s, kinds = listOf(BaseItemKind.EPISODE), parentId = seriesId, filters = listOf(ItemFilter.IS_PLAYED),
+        sortBy = listOf(ItemSortBy.DATE_PLAYED), order = SortOrder.DESCENDING, limit = 1,
+    ).items.firstOrNull()
 
     /**
      * The next episodes to watch. Home's Next Up row leaves out half-watched episodes (they're in
