@@ -136,22 +136,28 @@ class SyncPlay(private val sessions: SessionManager, private val library: Librar
 
     /**
      * The group normally arrives as a GroupJoined update; if that's missed, [match] picks it from
-     * the server's group list (newest first), so the button still says we're in it.
+     * the server's group list (newest first), so the button still says we're in it. A join that
+     * fails (or is cancelled) part way drops the listener and the half-set group session again.
      */
     private suspend fun enter(match: (GroupInfoDto) -> Boolean, call: suspend (ActiveSession) -> Unit) {
         val s = sessions.current.value ?: error("No active profile")
         if (inGroup) leave()
         groupSession = s
-        listen(s)
-        syncClock(s)
-        io { call(s) }
-        if (withTimeoutOrNull(JOIN_WAIT_MS) { group.first { it != null } } == null) {
-            val found = io { s.api.syncPlayApi.syncPlayGetGroups().content }
-                .filter { match(it) && s.account.userName in it.participants }
-                .maxByOrNull { it.lastUpdatedAt }
-                ?: error("The server didn't confirm the group")
-            Log.w(TAG, "No GroupJoined update; took the group from the server's list")
-            _group.value = SyncGroup(found.groupId, found.groupName, found.participants)
+        try {
+            listen(s)
+            syncClock(s)
+            io { call(s) }
+            if (withTimeoutOrNull(JOIN_WAIT_MS) { group.first { it != null } } == null) {
+                val found = io { s.api.syncPlayApi.syncPlayGetGroups().content }
+                    .filter { match(it) && s.account.userName in it.participants }
+                    .maxByOrNull { it.lastUpdatedAt }
+                    ?: error("The server didn't confirm the group")
+                Log.w(TAG, "No GroupJoined update; took the group from the server's list")
+                _group.value = SyncGroup(found.groupId, found.groupName, found.participants)
+            }
+        } catch (e: Throwable) {
+            clear()
+            throw e
         }
     }
 
