@@ -25,7 +25,9 @@ import com.johnw.emberfin.browse.RowStyle
 import com.johnw.emberfin.browse.RowUi
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.CachedRow
+import com.johnw.emberfin.data.CachedScreen
 import com.johnw.emberfin.data.CollectionGrouping
+import com.johnw.emberfin.data.DailyPicks
 import com.johnw.emberfin.data.LibraryQuery
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.LibrarySort
@@ -102,6 +104,7 @@ class LibraryTabViewModel(
     init {
         viewModelScope.launch {
             cache.load(cacheKey)?.let { c ->
+                seedDaily(c)
                 _state.update {
                     if (it.rows.isNotEmpty()) it
                     else it.copy(billboard = c.billboard, rows = c.rows.map { r -> RowUi(r.key, r.title, RowStyle.valueOf(r.style), r.items) })
@@ -129,9 +132,10 @@ class LibraryTabViewModel(
             val genres = optional(emptyList()) { library.genres(session, kinds, parent) }
             val genreList = genres.mapNotNull { g -> g.name?.let { Genre(g.id, it) } }
             val top = genres.sortedByDescending { (it.movieCount ?: 0) + (it.seriesCount ?: 0) + (it.childCount ?: 0) }.take(6)
+            val day = com.johnw.emberfin.home.HomeViewModel.today().toEpochDay()
             val genreRows = top.map { g ->
                 async {
-                    optional(null) { library.byGenre(session, g.id, kinds, parent) }
+                    optional(null) { library.daily(session, dailyKey("genre/${g.id}"), day) { library.byGenre(session, g.id, kinds, parent) } }
                         ?.takeIf { it.size >= 3 }?.let { RowUi("genre/${g.id}", g.name.orEmpty(), RowStyle.Poster, it) }
                 }
             }
@@ -153,6 +157,18 @@ class LibraryTabViewModel(
             cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
         }
         reloadGrid()
+    }
+
+    /** Genre rows keep the day's order (see [LibraryRepository.daily]); the tab is in the key, as Shows and Movies ask for different kinds. */
+    private fun dailyKey(rowKey: String) = "tab/${tab.name}/$rowKey"
+
+    /** Today's genre picks from a screen cached earlier today, so an app restart keeps the order. */
+    private fun seedDaily(cached: CachedScreen) {
+        val day = com.johnw.emberfin.home.HomeViewModel.today()
+        if (!DailyPicks.savedOn(day, cached.savedAt)) return
+        cached.rows.filter { it.key.startsWith("genre/") }.forEach {
+            library.seedDaily(session.account.key, dailyKey(it.key), day.toEpochDay(), it.items.map { item -> item.id })
+        }
     }
 
     override fun onError(e: Exception) {

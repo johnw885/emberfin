@@ -1,5 +1,6 @@
 package com.johnw.emberfin.data
 
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,6 +64,7 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
     private val membershipCache = SharedLoadCache<String, Map<UUID, BaseItemDto>>(
         CoroutineScope(SupervisorJob() + Dispatchers.IO), MEMBERSHIP_TTL_MS, clock,
     )
+    private val dailyPicks = DailyPicks()
     private val imageTypes = listOf(ImageType.PRIMARY, ImageType.THUMB, ImageType.BACKDROP, ImageType.LOGO)
     private val listFields = listOf(ItemFields.OVERVIEW, ItemFields.GENRES, ItemFields.PRIMARY_IMAGE_ASPECT_RATIO)
 
@@ -119,6 +121,40 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
 
     suspend fun byGenre(s: ActiveSession, genreId: UUID, kinds: List<BaseItemKind>, parentId: UUID? = null, limit: Int = 24): List<BaseItemDto> =
         items(s, kinds = kinds, parentId = parentId, genreIds = listOf(genreId), sortBy = listOf(ItemSortBy.RANDOM), limit = limit).items
+
+    /**
+     * A random row that keeps its order for the day (see [DailyPicks]): the day's first call runs
+     * [random] and remembers the ids; later calls fetch those ids and keep their order, unless
+     * fewer than half come back. [rowKey] must differ between rows whose queries differ.
+     */
+    suspend fun daily(s: ActiveSession, rowKey: String, epochDay: Long, random: suspend () -> List<BaseItemDto>): List<BaseItemDto> {
+        val account = s.account.key
+        dailyPicks.get(account, rowKey, epochDay)?.let { ids ->
+            DailyPicks.reorder(ids, byIds(s, ids)) { it.id }?.let {
+                Log.d(TAG, "Daily row $rowKey: kept today's order (${it.size} of ${ids.size})")
+                return it
+            }
+            Log.d(TAG, "Daily row $rowKey: fewer than half of ${ids.size} came back, picking again")
+        }
+        return random().also {
+            dailyPicks.put(account, rowKey, epochDay, it.map { item -> item.id })
+            Log.d(TAG, "Daily row $rowKey: picked ${it.size} at random for day $epochDay")
+        }
+    }
+
+    /** Seeds [daily]'s pick for a row from a screen cached earlier today. */
+    fun seedDaily(accountKey: String, rowKey: String, epochDay: Long, ids: List<UUID>) =
+        dailyPicks.seed(accountKey, rowKey, epochDay, ids)
+
+    /** These items (any kind), with the same fields as the rows. */
+    private suspend fun byIds(s: ActiveSession, ids: List<UUID>): List<BaseItemDto> = io {
+        s.api.libraryApi.getItems(
+            GetItemsRequest(
+                userId = s.userId, ids = ids, fields = listFields, enableUserData = true,
+                enableImageTypes = imageTypes, imageTypeLimit = 1, enableTotalRecordCount = false,
+            ),
+        ).content.items
+    }
 
     /** Billboard candidates: unwatched titles that have both a backdrop and a clear logo. */
     suspend fun featured(s: ActiveSession, kinds: List<BaseItemKind>, parentId: UUID? = null, limit: Int = 8): List<BaseItemDto> {
@@ -391,6 +427,8 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
     companion object {
+        /** `adb logcat -s EmberfinLibrary` */
+        private const val TAG = "EmberfinLibrary"
         const val MEMBERSHIP_TTL_MS = 15 * 60 * 1000L
         /** At most this many collection requests at once. */
         const val MEMBERSHIP_PARALLEL = 6
