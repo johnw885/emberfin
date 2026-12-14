@@ -16,7 +16,8 @@ data class ImageRef(val url: String, val blurHash: String?)
  * Widths are in pixels: the TV renders at 1920×1080, so a 204 dp tile wants ~420 px.
  */
 object ImageUrls {
-    private const val QUALITY = 90
+    /** JPEG/WebP quality the server encodes at (items and user pictures): 80 looks the same on the TV and is smaller. */
+    private const val QUALITY = 80
 
     /** Pixel widths for each use. Tile widths are 2× their dp size (1080p = 2 px per dp). */
     object Width {
