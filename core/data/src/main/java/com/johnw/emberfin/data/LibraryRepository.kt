@@ -79,11 +79,16 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         ).content.items
     }
 
-    suspend fun nextUp(s: ActiveSession, limit: Int = 24, seriesId: UUID? = null): List<BaseItemDto> = io {
+    /**
+     * The next episodes to watch. Home's Next Up row leaves out half-watched episodes (they're in
+     * Continue Watching); a series' Play button passes [includeResumable] so it resumes one instead
+     * of skipping past it.
+     */
+    suspend fun nextUp(s: ActiveSession, limit: Int = 24, seriesId: UUID? = null, includeResumable: Boolean = false): List<BaseItemDto> = io {
         s.api.showApi.getNextUp(
             GetNextUpRequest(
                 userId = s.userId, limit = limit, seriesId = seriesId, fields = listFields, enableUserData = true,
-                enableImageTypes = imageTypes, imageTypeLimit = 1, enableResumable = false, enableRewatching = false,
+                enableImageTypes = imageTypes, imageTypeLimit = 1, enableResumable = includeResumable, enableRewatching = false,
             ),
         ).content.items
     }

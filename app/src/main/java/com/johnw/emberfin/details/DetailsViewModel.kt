@@ -79,7 +79,7 @@ class DetailsViewModel(
                     val target = when {
                         !isSeries -> title
                         opened.type == BaseItemKind.EPISODE && _state.value.playTarget == null -> opened
-                        else -> runCatching { library.nextUp(session, limit = 1, seriesId = title.id).firstOrNull() }.getOrNull()
+                        else -> runCatching { library.nextUp(session, limit = 1, seriesId = title.id, includeResumable = true).firstOrNull() }.getOrNull()
                     }
                     val seasons = seasonsLoad.await()
                     val seasonIndex = target?.seasonId?.let { sid -> seasons.indexOfFirst { it.id == sid } }?.takeIf { it >= 0 }
