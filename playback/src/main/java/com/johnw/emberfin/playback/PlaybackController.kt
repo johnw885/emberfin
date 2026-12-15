@@ -137,7 +137,7 @@ class PlaybackController(
     /** Whether playback starts when the hold ends: it was playing (or Play was pressed during the hold). */
     private var resumeAfterHold = false
     private val _holdingForDisplay = MutableStateFlow(false)
-    /** True while playback waits for the TV's refresh-rate switch; SyncPlay reports Ready only after it. */
+    /** True while playback waits for the TV's refresh-rate switch. */
     val holdingForDisplay: StateFlow<Boolean> = _holdingForDisplay.asStateFlow()
 
     private val _displayMode = MutableStateFlow(0)
@@ -228,8 +228,7 @@ class PlaybackController(
      * meanwhile is lost: the first lines of dialogue, and the receiver may miss the start of the
      * Dolby bitstream. So playback waits for the switch, then a moment for the TV, then starts.
      * Gives up waiting after [FrameRatePolicy.SWITCH_TIMEOUT_MS] (the TV may refuse the mode).
-     * Runs for a paused load too (a SyncPlay group loads paused): then it stays paused afterwards,
-     * and [holdingForDisplay] keeps the group waiting until the TV is back.
+     * Runs for a paused load too: then it stays paused afterwards.
      */
     private fun holdForDisplaySwitch(targetMode: Int) {
         if (displayHold != null) return

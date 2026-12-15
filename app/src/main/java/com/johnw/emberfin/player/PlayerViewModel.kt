@@ -25,7 +25,6 @@ import com.johnw.emberfin.playback.StillWatchingPolicy
 import com.johnw.emberfin.playback.StreamPlan
 import com.johnw.emberfin.playback.TrackMemory
 import com.johnw.emberfin.playback.Trickplay
-import com.johnw.emberfin.syncplay.SyncPlayBridge
 import com.johnw.emberfin.ui.Art
 import com.johnw.emberfin.ui.ItemFormat
 import kotlinx.coroutines.CancellationException
@@ -133,12 +132,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     )
 
     val controller = PlaybackController(app, app.appScope, api, authorizationHeader, settings, this)
-    private val syncPlay = app.syncPlay
-    /** Follows the SyncPlay group while in one (a no-op otherwise). */
-    private val syncBridge = SyncPlayBridge(syncPlay, controller, viewModelScope) {
-        _state.update { it.copy(finished = true) }
-    }
-
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
@@ -237,8 +230,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                     ),
                 )
                 val (title, subtitle) = titles(item)
-                // In a SyncPlay group the item waits, paused, until the whole group is ready.
-                syncBridge.load { inGroup -> controller.load(plan, start, title, subtitle, playWhenReady = !inGroup) }
+                controller.load(plan, start, title, subtitle)
                 _state.update {
                     it.copy(
                         title = title,
@@ -350,8 +342,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     /** Plays [next], keeping the queue in order (so Previous goes back). */
     private fun advance() {
         val upcoming = next ?: return
-        // In a SyncPlay group the group moves on together (its queue update reopens the player).
-        if (syncPlay.inGroup) return syncPlay.setQueue(upcoming.id.toString(), 0)
         play(queue.advanceTo(upcoming.id), queue.startMs)
     }
 
@@ -557,9 +547,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     }
 
     override fun onCleared() {
-        syncBridge.release()
-        // Closing the player leaves the group (it would wait for this TV), unless the group itself replaced it.
-        if (syncPlay.handingOver) syncPlay.handingOver = false else syncPlay.leaveQuietly()
         // Browse screens reload progress and Continue Watching once the server has the stop.
         controller.release(onReported = { app.userData.bump() })
     }
