@@ -24,7 +24,6 @@ import com.johnw.emberfin.remote.RemoteMessageBanner
 import com.johnw.emberfin.search.DeepLink
 import com.johnw.emberfin.search.DeepLinks
 import com.johnw.emberfin.settings.SettingsStore
-import com.johnw.emberfin.syncplay.SyncPlay
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import com.johnw.emberfin.ui.EmberfinColors
@@ -40,7 +39,6 @@ class MainActivity : ComponentActivity() {
     private val settings: SettingsStore by inject()
     private val health: ApiHealth by inject()
     private val remote: RemoteControl by inject()
-    private val syncPlay: SyncPlay by inject()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,8 +65,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         remote.setForeground(false)
-        // Nobody's watching here any more: don't make a SyncPlay group wait for this TV.
-        syncPlay.leaveQuietly()
         super.onStop()
     }
 

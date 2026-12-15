@@ -29,7 +29,6 @@ import com.johnw.emberfin.settings.SettingsStore
 import com.johnw.emberfin.settings.SettingsViewModel
 import com.johnw.emberfin.shell.MainViewModel
 import com.johnw.emberfin.shell.Tab
-import com.johnw.emberfin.syncplay.SyncPlay
 import com.johnw.emberfin.watchnext.WatchNext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
@@ -58,7 +57,6 @@ fun appModule(app: EmberfinApp) = module {
     single { RemoteControl(get(), get(), get()) }
     single(createdAtStart = true) { WatchNext(get(), get(), get(), get(), get(), get()) }
     single { ThemeMusic(get(), get(), get()) }
-    single { SyncPlay(get(), get(), get()) }
 
     viewModel { ProfilesViewModel(get(), get()) }
     viewModel { AddProfileViewModel(get(), get(), get()) }

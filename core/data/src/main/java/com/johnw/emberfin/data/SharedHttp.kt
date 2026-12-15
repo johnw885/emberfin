@@ -13,8 +13,8 @@ import java.util.concurrent.TimeUnit
  * the server's origin only).
  *
  * The dispatcher's limits are raised from OkHttp's defaults (64 total, 5 per host): almost every
- * call goes to the one Jellyfin server, the SDK uses `Call.enqueue`, and a WebSocket (SyncPlay)
- * holds a per-host slot for its whole life, so 5 lanes made Home's parallel rows queue up.
+ * call goes to the one Jellyfin server and the SDK uses `Call.enqueue`, so 5 lanes made Home's
+ * parallel rows queue up.
  */
 object SharedHttp {
     const val MAX_REQUESTS = 64
