@@ -78,7 +78,8 @@ fun ItemMenuHost(
         change { library.setPlayed(session, item.id, target) }
     }
 
-    CompositionLocalProvider(LocalItemMenu provides { menuFor = it }, content = content)
+    val openMenu = remember { { target: ItemMenuTarget -> menuFor = target } }
+    CompositionLocalProvider(LocalItemMenu provides openMenu, content = content)
 
     menuFor?.let { target ->
         val item = target.item

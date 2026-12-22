@@ -4,6 +4,7 @@ import android.view.KeyEvent as AndroidKey
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -107,33 +108,42 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
     var menuColumn by remember { mutableIntStateOf(0) }
     var menuRow by remember { mutableIntStateOf(0) }
 
-    var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
     var buffering by remember { mutableStateOf(true) }
     var aspect by remember { mutableFloatStateOf(16f / 9f) }
     var firstFrame by remember { mutableStateOf(false) }
     DisposableEffect(player) {
+        playing = player.playWhenReady
+        buffering = player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE
+        player.duration.takeIf { it > 0 }?.let { duration = it }
+        val vs = player.videoSize
+        if (vs.width > 0 && vs.height > 0) aspect = vs.width * vs.pixelWidthHeightRatio / vs.height
         val l = object : Player.Listener {
             override fun onRenderedFirstFrame() { firstFrame = true }
-            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) { firstFrame = false }
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                firstFrame = false
+                duration = player.duration.takeIf { it > 0 } ?: 0L
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playing = playWhenReady
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                buffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
+                player.duration.takeIf { it > 0 }?.let { duration = it }
+            }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                player.duration.takeIf { it > 0 }?.let { duration = it }
+            }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+            }
         }
         player.addListener(l)
         onDispose { player.removeListener(l) }
     }
 
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
-    LaunchedEffect(player) {
-        while (true) {
-            position = player.currentPosition
-            duration = player.duration.takeIf { it > 0 } ?: 0L
-            playing = player.playWhenReady
-            buffering = player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE
-            val vs = player.videoSize
-            if (vs.width > 0 && vs.height > 0) aspect = vs.width * vs.pixelWidthHeightRatio / vs.height
-            delay(200)
-        }
-    }
 
     // Commit a scrub once the remote has been quiet for a moment. The target is read after the
     // wait: Back (cancel) or OK (already committed) clears it meanwhile, and then nothing seeks.
@@ -200,7 +210,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             else -> 60_000L
         }
         val base = scrubTarget ?: player.currentPosition
-        val max = duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        val max = player.duration.takeIf { it > 0 } ?: duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         scrubTarget = (base + if (forward) step else -step).coerceIn(0, max)
         vm.userSeeking = true
         focus = PlayerFocus.SEEK_BAR
@@ -395,12 +405,12 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         }
 
         if (overlayVisible) {
-            PlayerOverlay(
+            PlayerOverlayHost(
+                player = player,
                 state = state,
-                positionMs = scrubTarget ?: position,
                 durationMs = duration,
                 playing = playing,
-                scrubbing = scrubTarget != null,
+                scrubTarget = scrubTarget,
                 focus = focus,
                 trickplay = { pos ->
                     state.trickplay?.let { TrickplayThumb(it, pos, vm.api, vm.authorizationHeader, sheets) }
@@ -478,4 +488,33 @@ private fun VideoView(controller: PlaybackController, aspect: Float, firstFrame:
 private fun android.view.Window.setPreferredDisplayMode(id: Int) {
     if (attributes.preferredDisplayModeId == id) return
     attributes = attributes.also { it.preferredDisplayModeId = id }
+}
+
+/** Polls [player]'s playback position only while the overlay is visible. */
+@Composable
+private fun BoxScope.PlayerOverlayHost(
+    player: Player,
+    state: PlayerUiState,
+    durationMs: Long,
+    playing: Boolean,
+    scrubTarget: Long?,
+    focus: PlayerFocus,
+    trickplay: @Composable (Long) -> Unit,
+) {
+    var position by remember(player) { mutableLongStateOf(player.currentPosition) }
+    LaunchedEffect(player) {
+        while (true) {
+            position = player.currentPosition
+            delay(200)
+        }
+    }
+    PlayerOverlay(
+        state = state,
+        positionMs = scrubTarget ?: position,
+        durationMs = durationMs,
+        playing = playing,
+        scrubbing = scrubTarget != null,
+        focus = focus,
+        trickplay = trickplay,
+    )
 }

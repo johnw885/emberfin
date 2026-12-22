@@ -33,8 +33,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +82,7 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 enum class RowStyle { Landscape, Poster }
 
 /** A row of tiles. A null [title] is a grid line (the "All" grid under the rows). */
+@Immutable
 data class RowUi(val key: String, val title: String?, val style: RowStyle, val items: List<BaseItemDto>)
 
 /** Where focus was, so it comes back to the same tile after Details or Player. Kept in the screen's ViewModel. */
@@ -104,7 +107,8 @@ val LocalAutoFocus = staticCompositionLocalOf<() -> Boolean> { { true } }
 val HeroHeight = 318.dp
 
 /** Callbacks shared by every browse screen. */
-class BrowseActions(
+@Immutable
+data class BrowseActions(
     val open: (BaseItemDto) -> Unit,
     val play: (BaseItemDto) -> Unit,
     val toggleList: (BaseItemDto) -> Unit,
@@ -122,6 +126,7 @@ object NoAutoScroll : BringIntoViewSpec {
 
 /** Scrolls [index] to the start of the list (after its content padding). */
 fun CoroutineScope.pivotTo(state: LazyListState, index: Int) {
+    if (state.firstVisibleItemIndex == index && state.firstVisibleItemScrollOffset == 0 && !state.isScrollInProgress) return
     launch { state.animateScrollToItem(index) }
 }
 
@@ -157,7 +162,7 @@ fun BrowseLayout(
     // Rows that have already made their entrance (refreshes don't replay it).
     val entered = remember { mutableSetOf<String>() }
     var wantBillboardFocus by remember { mutableStateOf(false) }
-    var hasHeroFocus by remember { mutableStateOf(false) }
+    val hasHeroFocus = remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // Debounce the hero so fast scrolling doesn't load every backdrop.
@@ -172,7 +177,7 @@ fun BrowseLayout(
     }
     // If the billboard title changes while it has focus, keep focus on its Play button.
     LaunchedEffect(billboard?.id) {
-        if (billboard != null && !focus.inRows && hasHeroFocus) runCatching { playRequester.requestFocus() }
+        if (billboard != null && !focus.inRows && hasHeroFocus.value) runCatching { playRequester.requestFocus() }
     }
     // A refresh that removes the focused tile (marked watched, so it leaves "New in…" or Continue
     // Watching) would drop focus to the nav: put it on the tile that took its place instead.
@@ -204,10 +209,10 @@ fun BrowseLayout(
     }
 
     Box(modifier.fillMaxSize()) {
-        HeroBackdrop(api, heroState, focus, billboard, details, trailerUrl, billboardFocused = hasHeroFocus && !focus.inRows)
+        HeroBackdrop(api, heroState, focus, billboard, details, trailerUrl, hasHeroFocus = hasHeroFocus)
         HeroScrims()
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().height(HeroHeight).padding(start = Dimens.ScreenPadding, top = 64.dp).onFocusChanged { hasHeroFocus = it.hasFocus }) {
+            Box(Modifier.fillMaxWidth().height(HeroHeight).padding(start = Dimens.ScreenPadding, top = 64.dp).onFocusChanged { hasHeroFocus.value = it.hasFocus }) {
                 HeroArea(
                     api, heroState, focus, billboard, details, inMyList, actions, playRequester, emptyText,
                     onButtonFocused = {
@@ -239,7 +244,8 @@ fun BrowseLayout(
                     val rowItem: @Composable (RowUi, Int, Int) -> Unit = { row, gridIndex, listIndex ->
                         ContentRow(
                             api, row, inMyList,
-                            entrance = if (gridIndex >= 0) null else Entrance(entered, listIndex),
+                            entered = entered,
+                            entranceIndex = if (gridIndex >= 0 || listIndex >= MAX_ENTRANCE_ROWS) -1 else listIndex,
                             restoreRequester = restoreRequester.takeIf {
                                 row.key == focus.rowKey || (focus.rowKey == null && row == (rows.firstOrNull() ?: gridRows.firstOrNull()))
                             },
@@ -257,14 +263,14 @@ fun BrowseLayout(
                             onClick = actions.open,
                         )
                     }
-                    itemsIndexed(rows, key = { _, r -> r.key }) { i, row -> rowItem(row, -1, i) }
+                    itemsIndexed(rows, key = { _, r -> r.key }, contentType = { _, r -> r.style }) { i, row -> rowItem(row, -1, i) }
                     if (gridHeader != null) {
                         item(key = "grid-header") {
                             Box(Modifier.onFocusChanged { if (it.hasFocus) scope.pivotTo(listState, rows.size) }) { gridHeader() }
                         }
                     }
                     val gridStart = rows.size + if (gridHeader != null) 1 else 0
-                    itemsIndexed(gridRows, key = { _, r -> r.key }) { i, row -> rowItem(row, i, gridStart + i) }
+                    itemsIndexed(gridRows, key = { _, r -> r.key }, contentType = { _, r -> r.style }) { i, row -> rowItem(row, i, gridStart + i) }
                 }
             }
         }
@@ -303,19 +309,20 @@ private fun HeroBackdrop(
     billboard: BaseItemDto?,
     details: (BaseItemDto) -> BaseItemDto?,
     trailerUrl: (suspend (BaseItemDto) -> String?)?,
-    billboardFocused: Boolean,
+    hasHeroFocus: State<Boolean>,
 ) {
     val item = heroState.shown(focus, billboard)
+    val billboardFocused = hasHeroFocus.value && !focus.inRows
     var videoOn by remember { mutableStateOf(false) }
     // The trailer's video sits under the backdrop, which fades out once frames are showing.
     if (trailerUrl != null) {
         BillboardTrailer(billboard.takeIf { !focus.inRows }, active = billboardFocused, trailerUrl = trailerUrl, onVideo = { videoOn = it })
     }
-    val backdropAlpha by animateFloatAsState(if (videoOn) 0f else 1f, tween(if (videoOn) 800 else 350), label = "backdrop")
+    val backdropAlpha = animateFloatAsState(if (videoOn) 0f else 1f, tween(if (videoOn) 800 else 350), label = "backdrop")
     // Ken Burns drift on the billboard only; the focus hero changes too often for it.
     KenBurnsBackdrop(
         item?.let { ItemFormat.backdrop(api, details(it) ?: it) },
-        Modifier.fillMaxSize().graphicsLayer { alpha = backdropAlpha },
+        Modifier.fillMaxSize().graphicsLayer { alpha = backdropAlpha.value },
         animate = !focus.inRows && !videoOn,
     )
 }
@@ -358,14 +365,15 @@ private fun ContentRow(
     api: ApiClient,
     row: RowUi,
     inMyList: (BaseItemDto) -> Boolean,
-    entrance: Entrance?,
+    entered: MutableSet<String>,
+    entranceIndex: Int,
     restoreRequester: FocusRequester?,
     restoreItemId: String?,
     restoreIndex: Int,
     onFocus: (BaseItemDto) -> Unit,
     onClick: (BaseItemDto) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().then(if (entrance != null) Modifier.entrance(row.key, entrance) else Modifier)) {
+    Column(Modifier.fillMaxWidth().entrance(row.key, entered, entranceIndex)) {
         if (row.title != null) {
             Text(
                 row.title, style = EmberfinType.rowTitle, color = Emberfin.colors.onBackground,
@@ -421,22 +429,23 @@ private fun ContentRow(
     }
 }
 
-/** A row's first appearance on a screen: [index] staggers it after the rows above. */
-class Entrance(val done: MutableSet<String>, val index: Int)
+private const val MAX_ENTRANCE_ROWS = 3
 
 /**
- * Rows rise and fade in the first time they appear (staggered top to bottom), then never again,
- * so a refresh or scrolling back doesn't replay it. Only a graphics layer changes: no relayout.
+ * The first visible rows rise and fade in once (staggered top to bottom), then the graphics layer
+ * is dropped so refreshes and scrolling pay zero extra layer cost.
  */
 @Composable
-private fun Modifier.entrance(key: String, e: Entrance): Modifier {
-    val progress = remember(key) { Animatable(if (key in e.done) 1f else 0f) }
+private fun Modifier.entrance(key: String, entered: MutableSet<String>, index: Int): Modifier {
+    if (index < 0) return this
+    var finished by remember(key) { mutableStateOf(key in entered) }
+    if (finished) return this
+    val progress = remember(key) { Animatable(0f) }
     LaunchedEffect(key) {
-        if (progress.value < 1f) {
-            delay(minOf(e.index, 5) * 55L)
-            progress.animateTo(1f, tween(380))
-        }
-        e.done += key
+        delay(index * 55L)
+        progress.animateTo(1f, tween(320))
+        entered += key
+        finished = true
     }
     val rise = with(LocalDensity.current) { 18.dp.toPx() }
     return this.graphicsLayer {

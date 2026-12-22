@@ -82,10 +82,11 @@ class DeviceProfileBuilderTest {
         assertEquals("153", level.value)
     }
 
-    @Test fun `transcodes are HLS fMP4 with Dolby audio`() {
+    @Test fun `transcodes are HLS MPEG-TS with Dolby audio`() {
         val t = DeviceProfileBuilder(streamer).build(120_000_000).transcodingProfiles!!.single()
         assertEquals(MediaStreamProtocol.HLS, t.protocol)
-        assertEquals("mp4", t.container)
+        // Not fMP4: a re-encoded audio track starts at a negative tfdt that Media3 rejects.
+        assertEquals("ts", t.container)
         assertEquals("hevc,h264", t.videoCodec)
         assertEquals("eac3,ac3,aac", t.audioCodec)
         assertEquals("8", t.maxAudioChannels)

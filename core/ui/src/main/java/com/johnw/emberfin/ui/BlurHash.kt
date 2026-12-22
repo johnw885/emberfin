@@ -17,10 +17,21 @@ object BlurHash {
     private const val CHARS =
         "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~"
 
-    private val cache = LruCache<String, Bitmap>(96)
+    private val cache = LruCache<String, Bitmap>(256)
+
+    private val SRGB_TO_LINEAR = FloatArray(256) { v ->
+        val f = v / 255f
+        if (f <= 0.04045f) f / 12.92f else ((f + 0.055f) / 1.055f).pow(2.4f)
+    }
+    private const val LINEAR_LUT_MAX = 2048
+    private val LINEAR_TO_SRGB = IntArray(LINEAR_LUT_MAX + 1) { i ->
+        val c = i.toFloat() / LINEAR_LUT_MAX
+        val s = if (c <= 0.0031308f) c * 12.92f else 1.055f * c.pow(1f / 2.4f) - 0.055f
+        (s * 255f).roundToInt().coerceIn(0, 255)
+    }
 
     /** Decodes [hash] into a tiny bitmap (scale it up when drawing), or null if the hash is invalid. */
-    fun bitmap(hash: String, width: Int = 32, height: Int = 18): Bitmap? {
+    fun bitmap(hash: String, width: Int = 16, height: Int = 9): Bitmap? {
         val key = "$hash/$width/$height"
         cache.get(key)?.let { return it }
         val pixels = decode(hash, width, height) ?: return null
@@ -39,36 +50,55 @@ object BlurHash {
         val quantMax = decode83(hash, 1, 2) ?: return null
         val maxValue = (quantMax + 1) / 166f * punch
 
-        val colors = Array(numX * numY) { FloatArray(3) }
+        val count = numX * numY
+        val rC = FloatArray(count)
+        val gC = FloatArray(count)
+        val bC = FloatArray(count)
         val dc = decode83(hash, 2, 6) ?: return null
-        colors[0][0] = srgbToLinear(dc shr 16)
-        colors[0][1] = srgbToLinear((dc shr 8) and 255)
-        colors[0][2] = srgbToLinear(dc and 255)
-        for (i in 1 until numX * numY) {
+        rC[0] = srgbToLinear(dc shr 16)
+        gC[0] = srgbToLinear((dc shr 8) and 255)
+        bC[0] = srgbToLinear(dc and 255)
+        for (i in 1 until count) {
             val v = decode83(hash, 4 + i * 2, 6 + i * 2) ?: return null
-            colors[i][0] = signPow(((v / (19 * 19)) - 9) / 9f) * maxValue
-            colors[i][1] = signPow((((v / 19) % 19) - 9) / 9f) * maxValue
-            colors[i][2] = signPow(((v % 19) - 9) / 9f) * maxValue
+            rC[i] = signPow(((v / (19 * 19)) - 9) / 9f) * maxValue
+            gC[i] = signPow((((v / 19) % 19) - 9) / 9f) * maxValue
+            bC[i] = signPow(((v % 19) - 9) / 9f) * maxValue
         }
 
         val cosX = Array(numX) { i -> FloatArray(width) { x -> cos(PI * x * i / width).toFloat() } }
         val cosY = Array(numY) { j -> FloatArray(height) { y -> cos(PI * y * j / height).toFloat() } }
+        val rowR = FloatArray(numX)
+        val rowG = FloatArray(numX)
+        val rowB = FloatArray(numX)
         val out = IntArray(width * height)
         for (y in 0 until height) {
+            for (i in 0 until numX) {
+                var sr = 0f
+                var sg = 0f
+                var sb = 0f
+                for (j in 0 until numY) {
+                    val basisY = cosY[j][y]
+                    val idx = i + j * numX
+                    sr += rC[idx] * basisY
+                    sg += gC[idx] * basisY
+                    sb += bC[idx] * basisY
+                }
+                rowR[i] = sr
+                rowG[i] = sg
+                rowB[i] = sb
+            }
+            val rowOffset = y * width
             for (x in 0 until width) {
                 var r = 0f
                 var g = 0f
                 var b = 0f
-                for (j in 0 until numY) {
-                    for (i in 0 until numX) {
-                        val basis = cosX[i][x] * cosY[j][y]
-                        val c = colors[i + j * numX]
-                        r += c[0] * basis
-                        g += c[1] * basis
-                        b += c[2] * basis
-                    }
+                for (i in 0 until numX) {
+                    val basisX = cosX[i][x]
+                    r += rowR[i] * basisX
+                    g += rowG[i] * basisX
+                    b += rowB[i] * basisX
                 }
-                out[y * width + x] = (0xFF shl 24) or (linearToSrgb(r) shl 16) or (linearToSrgb(g) shl 8) or linearToSrgb(b)
+                out[rowOffset + x] = (0xFF shl 24) or (linearToSrgb(r) shl 16) or (linearToSrgb(g) shl 8) or linearToSrgb(b)
             }
         }
         return out
@@ -86,14 +116,8 @@ object BlurHash {
 
     private fun signPow(v: Float): Float = (abs(v).pow(2f)).withSign(v)
 
-    private fun srgbToLinear(v: Int): Float {
-        val f = v / 255f
-        return if (f <= 0.04045f) f / 12.92f else ((f + 0.055f) / 1.055f).pow(2.4f)
-    }
+    private fun srgbToLinear(v: Int): Float = SRGB_TO_LINEAR[v.coerceIn(0, 255)]
 
-    private fun linearToSrgb(v: Float): Int {
-        val c = v.coerceIn(0f, 1f)
-        val s = if (c <= 0.0031308f) c * 12.92f else 1.055f * c.pow(1 / 2.4f) - 0.055f
-        return (s * 255f).roundToInt().coerceIn(0, 255)
-    }
+    private fun linearToSrgb(v: Float): Int =
+        LINEAR_TO_SRGB[(v.coerceIn(0f, 1f) * LINEAR_LUT_MAX + 0.5f).toInt()]
 }

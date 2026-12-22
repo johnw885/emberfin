@@ -30,7 +30,11 @@ fun RefreshOnUserData(loaded: UserDataVersion.Loaded, refresh: () -> Unit) {
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var first = true
             versions.version.collectLatest { v ->
-                if (!first) delay(if (versions.lastBumpRemote) REMOTE_DEBOUNCE_MS else LOCAL_DEBOUNCE_MS)
+                if (!loaded.isStale(v)) {
+                    first = false
+                    return@collectLatest
+                }
+                delay(if (first || !versions.lastBumpRemote) LOCAL_DEBOUNCE_MS else REMOTE_DEBOUNCE_MS)
                 first = false
                 if (loaded.isStale(v)) currentRefresh()
             }

@@ -34,6 +34,18 @@ class BlurHashTest {
         assertTrue(px.all { it == px[0] })
     }
 
+    @Test fun defaultSizeDecodesWithExpectedDcAverage() {
+        val px = BlurHash.decode(sample, 16, 9)
+        assertNotNull(px)
+        assertEquals(144, px!!.size)
+        assertTrue(px.all { it ushr 24 == 0xFF })
+        assertTrue(px.distinct().size > 1)
+        fun avg(shift: Int) = px.map { (it shr shift) and 255 }.average()
+        assertEquals(0x97.toDouble(), avg(16), 25.0)
+        assertEquals(0x96.toDouble(), avg(8), 25.0)
+        assertEquals(0x95.toDouble(), avg(0), 25.0)
+    }
+
     @Test fun rejectsBadInput() {
         assertNull(BlurHash.decode("", 4, 4))
         assertNull(BlurHash.decode("LEHV6n", 4, 4)) // wrong length for its size flag

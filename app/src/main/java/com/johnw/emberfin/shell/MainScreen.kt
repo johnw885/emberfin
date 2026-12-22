@@ -106,7 +106,8 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     var current by rememberSaveable { mutableStateOf(Tab.Home) }
     // Kids mode turned on while on a tab it hides.
     LaunchedEffect(tabs) { if (current !in tabs) current = Tab.Home }
-    var navFocused by remember { mutableStateOf(false) }
+    val navFocused = remember { mutableStateOf(false) }
+    val autoFocus = remember { { !navFocused.value } }
     val navRequester = remember { FocusRequester() }
     val holder = rememberSaveableStateHolder()
     val activity = LocalActivity.current
@@ -115,25 +116,26 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     // Bumped to make the visible tab reload (Retry, the server coming back, a change from the
     // tile menu). Changes to watched state, resume points or My List (here, in the player or on
     // another client) reload a tab through RefreshOnUserData instead.
-    var reload by remember { mutableIntStateOf(0) }
+    val reload = remember { mutableIntStateOf(0) }
+    val bumpReload = remember { { reload.intValue += 1 } }
     LaunchedEffect(unreachable) {
         if (unreachable) {
             // Keep trying quietly; any answer from the server clears the banner.
             while (true) {
                 delay(RETRY_MS)
-                reload++
+                bumpReload()
             }
         }
     }
     var wasUnreachable by remember { mutableStateOf(false) }
     LaunchedEffect(unreachable) {
-        if (wasUnreachable && !unreachable) reload++
+        if (wasUnreachable && !unreachable) bumpReload()
         wasUnreachable = unreachable
     }
 
     BackHandler {
         when {
-            !navFocused -> runCatching { navRequester.requestFocus() }
+            !navFocused.value -> runCatching { navRequester.requestFocus() }
             current != Tab.Home -> current = Tab.Home
             else -> activity?.finish()
         }
@@ -148,7 +150,7 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
         )
     }
 
-    var contentFocused by remember { mutableStateOf(false) }
+    val contentFocused = remember { mutableStateOf(false) }
     // A quick fade-in when switching tabs (the first tab just appears).
     val tabAlpha = remember { Animatable(1f) }
     var shownTab by remember { mutableStateOf(current) }
@@ -160,28 +162,30 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
         }
     }
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabAlpha.value }.onFocusChanged { contentFocused = it.hasFocus }) {
-        CompositionLocalProvider(LocalAutoFocus provides { !navFocused }) {
-        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = actions.open, onChanged = { reload++ }) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabAlpha.value }.onFocusChanged { contentFocused.value = it.hasFocus }) {
+        CompositionLocalProvider(LocalAutoFocus provides autoFocus) {
+        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = actions.open, onChanged = bumpReload) {
         holder.SaveableStateProvider(current.name) {
             when (current) {
                 Tab.Home -> {
                     val home: HomeViewModel = koinViewModel(key = "home")
+                    val homeActions = remember(actions, home) { actions.withList(home::toggleMyList) }
                     RefreshOnUserData(home.loaded, home::refresh)
-                    ReloadOn(reload, home::refresh)
-                    HomeScreen(home, actions.withList(home::toggleMyList))
+                    ReloadOn(reload.intValue, home::refresh)
+                    HomeScreen(home, homeActions)
                 }
                 Tab.Shows, Tab.Movies -> {
                     val lib: LibraryTabViewModel = koinViewModel(key = current.name) { parametersOf(current) }
+                    val libActions = remember(actions, lib) { actions.withList(lib::toggleMyList) }
                     RefreshOnUserData(lib.loaded, lib::refresh)
-                    ReloadOn(reload, lib::refresh)
-                    LibraryTabScreen(lib, actions.withList(lib::toggleMyList))
+                    ReloadOn(reload.intValue, lib::refresh)
+                    LibraryTabScreen(lib, libActions)
                 }
                 Tab.MyList, Tab.HomeVideos -> {
                     val kind = if (current == Tab.MyList) GridKind.MyList else GridKind.HomeVideos
                     val grid: GridViewModel = koinViewModel(key = kind.name) { parametersOf(kind) }
                     RefreshOnUserData(grid.loaded, grid::refresh)
-                    ReloadOn(reload, grid::refresh)
+                    ReloadOn(reload.intValue, grid::refresh)
                     GridScreen(grid, onOpen = actions.open, onPlay = actions.play)
                 }
             }
@@ -200,16 +204,16 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
             onSettings = nav::settings.takeUnless { kids },
             kids = kids,
             currentTabRequester = navRequester,
-            modifier = Modifier.onFocusChanged { navFocused = it.hasFocus },
+            modifier = Modifier.onFocusChanged { navFocused.value = it.hasFocus },
         )
         if (unreachable) {
-            OfflineBanner(vm.session.account.serverName, onRetry = { reload++ }, modifier = Modifier.align(Alignment.BottomCenter))
+            OfflineBanner(vm.session.account.serverName, onRetry = bumpReload, modifier = Modifier.align(Alignment.BottomCenter))
         }
     }
     // Nothing focusable yet (still loading, or an empty tab): park focus on the nav.
     LaunchedEffect(current) {
         delay(700)
-        if (!navFocused && !contentFocused) runCatching { navRequester.requestFocus() }
+        if (!navFocused.value && !contentFocused.value) runCatching { navRequester.requestFocus() }
     }
 }
 

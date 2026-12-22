@@ -24,7 +24,10 @@ import org.jellyfin.sdk.model.api.VideoRangeType
  *   displays and direct-played: the player decodes only its HDR10 base layer with the plain HEVC
  *   decoder (see PlaybackController). The server can't strip the layer by remuxing; it would
  *   software-transcode 4K instead. Invalid DV is never declared, so the server remuxes it to HDR10.
- * - Transcodes are HLS fMP4 with HEVC/H.264 video and E-AC-3/AC-3/AAC audio.
+ * - Transcodes are HLS with MPEG-TS segments, HEVC/H.264 video and E-AC-3/AC-3/AAC audio. Not fMP4:
+ *   when the server re-encodes audio (DTS/TrueHD -> AC-3), ffmpeg's encoder delay gives the first
+ *   audio fragment a negative `tfdt` (-256), which Media3 rejects ("Top bit not zero", shown as
+ *   ERROR_CODE_IO_UNSPECIFIED). TS timestamps are offset and wrap, so they're never negative.
  */
 class DeviceProfileBuilder(
     private val caps: DeviceCapabilities,
@@ -51,7 +54,7 @@ class DeviceProfileBuilder(
             ),
             transcodingProfiles = listOf(
                 TranscodingProfile(
-                    container = "mp4",
+                    container = "ts",
                     type = DlnaProfileType.VIDEO,
                     videoCodec = transcodeVideo.joinToString(","),
                     audioCodec = transcodeAudio.joinToString(","),
