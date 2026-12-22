@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -102,12 +104,9 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
             .onFocusChanged { if (it.isFocused) vm.focusKey = key }
 
     // The page fades in once the title has loaded, instead of popping in.
-    val shown by animateFloatAsState(if (title != null) 1f else 0f, androidx.compose.animation.core.tween(300), label = "details-in")
-    // derivedStateOf: the page recomposes when "scrolled" flips, not on every scroll frame.
-    val scrolled by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 200 } }
-    val dim by animateFloatAsState(if (scrolled) 0.82f else 0f, label = "dim")
+    val shown = animateFloatAsState(if (title != null) 1f else 0f, androidx.compose.animation.core.tween(300), label = "details-in")
 
-    Box(Modifier.fillMaxSize().background(Emberfin.colors.background).graphicsLayer { alpha = if (title == null) 1f else shown }) {
+    Box(Modifier.fillMaxSize().background(Emberfin.colors.background).graphicsLayer { alpha = if (title == null) 1f else shown.value }) {
         if (title == null) {
             state.error?.let { Text(it, style = EmberfinType.body, color = Emberfin.colors.error, modifier = Modifier.padding(48.dp)) }
             return@Box
@@ -115,8 +114,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
         // A new collection or playlist has no art of its own: borrow its first item's.
         KenBurnsBackdrop(ItemFormat.backdrop(api, title) ?: state.children.firstOrNull()?.let { ItemFormat.backdrop(api, it) }, Modifier.fillMaxSize())
         HeroScrims(strength = 1f)
-        // A full-screen layer costs GPU time on the Streamer even when transparent: only draw it when it dims.
-        if (dim > 0f) Box(Modifier.fillMaxSize().background(Emberfin.colors.background.copy(alpha = dim)))
+        ScrolledDim(listState)
 
         val scope = rememberCoroutineScope()
         // Sections snap to the top when focus enters them (see NoAutoScroll in BrowseLayout).
@@ -214,6 +212,24 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
         }
         }
     }
+}
+
+@Composable
+private fun ScrolledDim(listState: LazyListState) {
+    val scrolled by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 200 }
+    }
+    val dim = animateFloatAsState(if (scrolled) 0.82f else 0f, label = "dim")
+    val bg = Emberfin.colors.background
+    // Draw-phase only: zero recompositions during the fade, and skipped completely when transparent.
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val a = dim.value
+                if (a > 0f) drawRect(bg, alpha = a)
+            },
+    )
 }
 
 /** A row that keeps its focused item at the left edge, and stops at both ends. */

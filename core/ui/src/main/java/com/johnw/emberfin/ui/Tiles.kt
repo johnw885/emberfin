@@ -57,13 +57,22 @@ object Dimens {
     val RowPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 10.dp, bottom = 12.dp)
 }
 
+private val TileShape = RoundedCornerShape(Dimens.TileCorner)
+private val TileFocusBorder = Border(BorderStroke(Dimens.FocusBorder, Color.White), shape = TileShape)
+private val CircleFocusBorder = Border(BorderStroke(Dimens.FocusBorder, Color.White), shape = CircleShape)
+private val TileFocusGlow = Glow(Color.White.copy(alpha = 0.28f), 10.dp)
+
 /** The one focus treatment: scale ~1.08, thick white border, soft white glow. */
 object FocusStyle {
     @Composable fun scale() = CardDefaults.scale(focusedScale = Dimens.FocusScale)
-    @Composable fun border(shape: Shape = RoundedCornerShape(Dimens.TileCorner)) = CardDefaults.border(
-        focusedBorder = Border(BorderStroke(Dimens.FocusBorder, Color.White), shape = shape),
+    @Composable fun border(shape: Shape = TileShape) = CardDefaults.border(
+        focusedBorder = when {
+            shape === TileShape -> TileFocusBorder
+            shape === CircleShape -> CircleFocusBorder
+            else -> Border(BorderStroke(Dimens.FocusBorder, Color.White), shape = shape)
+        },
     )
-    @Composable fun glow() = CardDefaults.glow(focusedGlow = Glow(Color.White.copy(alpha = 0.28f), 10.dp))
+    @Composable fun glow() = CardDefaults.glow(focusedGlow = TileFocusGlow)
 }
 
 /** Watched-progress bar drawn along the bottom of a tile. */
@@ -94,7 +103,7 @@ fun LandscapeTile(
     onLongClick: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(Dimens.TileCorner)
+    val shape = TileShape
     Column(modifier.width(width)) {
         Card(
             onClick = onClick,
@@ -156,7 +165,7 @@ fun PosterTile(
     onLongClick: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(Dimens.TileCorner)
+    val shape = TileShape
     Column(modifier.width(width)) {
         Card(
             onClick = onClick,
@@ -210,7 +219,7 @@ fun EpisodeTile(
     onLongClick: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(Dimens.TileCorner)
+    val shape = TileShape
     Column(modifier.width(width)) {
         Card(
             onClick = onClick,
