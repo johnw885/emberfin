@@ -18,10 +18,17 @@ object ItemFormat {
     fun backdrop(api: ApiClient, item: BaseItemDto): Art? = ImageUrls.backdrop(api, item).art()
     fun logo(api: ApiClient, item: BaseItemDto): Art? = ImageUrls.logo(api, item).art()
 
-    /** Tile caption: the series name for episodes, otherwise the item name. */
+    /** Tile caption: the series name for episodes and seasons, otherwise the item name. */
     fun title(item: BaseItemDto): String = when (item.type) {
-        BaseItemKind.EPISODE -> item.seriesName ?: item.name.orEmpty()
+        BaseItemKind.EPISODE, BaseItemKind.SEASON -> item.seriesName ?: item.name.orEmpty()
         else -> item.name.orEmpty()
+    }
+
+    /** "S2:E5 · Episode name" for episodes, or the season name when a season is shown under its series title. */
+    fun subtitleLine(item: BaseItemDto): String? = when (item.type) {
+        BaseItemKind.EPISODE -> episodeLine(item)
+        BaseItemKind.SEASON -> item.name?.takeIf { it.isNotBlank() && it != item.seriesName }
+        else -> null
     }
 
     /** "S2:E5 · Episode name" for episodes, null otherwise. */

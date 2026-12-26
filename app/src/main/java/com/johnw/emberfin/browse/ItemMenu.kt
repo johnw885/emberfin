@@ -96,7 +96,7 @@ fun ItemMenuHost(
             add("More info" to { onOpen(item) })
         }
         ChoiceDialog(
-            title = listOfNotNull(ItemFormat.title(item), ItemFormat.episodeLine(item)).joinToString("  ·  "),
+            title = listOfNotNull(ItemFormat.title(item), ItemFormat.subtitleLine(item)).joinToString("  ·  "),
             options = entries.map { it.first },
             selected = -1,
             onPick = { i -> menuFor = null; entries[i].second() },

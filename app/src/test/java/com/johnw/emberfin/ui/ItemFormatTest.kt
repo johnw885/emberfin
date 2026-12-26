@@ -74,8 +74,19 @@ class ItemFormatTest {
     @Test fun episodeLineAndTitle() {
         val ep = BaseItemDto(id = id, type = BaseItemKind.EPISODE, name = "Dulcinea", seriesName = "Show", parentIndexNumber = 1, indexNumber = 1)
         assertEquals("S1:E1  ·  Dulcinea", ItemFormat.episodeLine(ep))
+        assertEquals("S1:E1  ·  Dulcinea", ItemFormat.subtitleLine(ep))
         assertEquals("Show", ItemFormat.title(ep))
         assertNull(ItemFormat.episodeLine(BaseItemDto(id = id, type = BaseItemKind.MOVIE, name = "Film")))
+        assertNull(ItemFormat.subtitleLine(BaseItemDto(id = id, type = BaseItemKind.MOVIE, name = "Film")))
+    }
+
+    @Test fun seasonTitleAndSubtitle() {
+        val s = BaseItemDto(id = id, type = BaseItemKind.SEASON, name = "Season 2", seriesName = "Show", indexNumber = 2)
+        assertEquals("Show", ItemFormat.title(s))
+        assertEquals("Season 2", ItemFormat.subtitleLine(s))
+        assertNull(ItemFormat.episodeLine(s))
+        val noSeries = BaseItemDto(id = id, type = BaseItemKind.SEASON, name = "Season 2", indexNumber = 2)
+        assertEquals("Season 2", ItemFormat.title(noSeries))
     }
 
     @Test fun progressIgnoresUntouchedAndFinished() {

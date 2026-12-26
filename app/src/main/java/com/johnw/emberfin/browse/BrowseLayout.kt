@@ -474,7 +474,7 @@ fun HeroInfo(
             ItemFormat.metaParts(item), ItemFormat.badges(item),
             critic = ItemFormat.criticScore(item), ageRating = ItemFormat.ageRating(item),
         )
-        ItemFormat.episodeLine(item)?.let {
+        ItemFormat.subtitleLine(item)?.let {
             Spacer(Modifier.height(4.dp))
             Text(it, style = EmberfinType.bodyStrong, color = Emberfin.colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

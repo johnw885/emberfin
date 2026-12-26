@@ -66,7 +66,9 @@ class DetailsViewModel(
         loadJob = viewModelScope.launch {
             try {
                 val opened = library.item(session, itemId.toUUID())
-                val title = if (opened.type == BaseItemKind.EPISODE) opened.seriesId?.let { library.item(session, it) } ?: opened else opened
+                val title = if (opened.type == BaseItemKind.EPISODE || opened.type == BaseItemKind.SEASON) {
+                    opened.seriesId?.let { library.item(session, it) } ?: opened
+                } else opened
                 val isSeries = title.type == BaseItemKind.SERIES
                 if (title.type == BaseItemKind.BOX_SET || title.type == BaseItemKind.PLAYLIST) {
                     loadContainer(title)
@@ -78,15 +80,18 @@ class DetailsViewModel(
                     // Seasons and the series' next episode in parallel (they don't depend on each other).
                     val seasonsLoad = async { if (isSeries) runCatching { library.seasons(session, title.id) }.getOrDefault(emptyList()) else emptyList() }
                     val target = when {
-                        !isSeries -> title
+                        !isSeries -> title.takeUnless { it.type == BaseItemKind.SEASON }
                         opened.type == BaseItemKind.EPISODE && _state.value.playTarget == null -> opened
                         else -> seriesTarget(title.id)
                     }
                     val seasons = seasonsLoad.await()
-                    val seasonIndex = target?.seasonId?.let { sid -> seasons.indexOfFirst { it.id == sid } }?.takeIf { it >= 0 }
-                        // No next episode: on first load skip "Specials"; on a reload keep the season shown.
-                        ?: if (_state.value.seasons.isEmpty()) ItemFormat.defaultSeasonIndex(seasons)
-                        else _state.value.seasonIndex.coerceAtMost((seasons.size - 1).coerceAtLeast(0))
+                    val seasonIndex = pickSeasonIndex(
+                        opened = opened,
+                        target = target,
+                        seasons = seasons,
+                        previousIndex = _state.value.seasonIndex,
+                        firstLoad = _state.value.seasons.isEmpty(),
+                    )
                     _state.update {
                         it.copy(
                             title = title, seasons = seasons, seasonIndex = seasonIndex,
@@ -182,6 +187,26 @@ class DetailsViewModel(
                 .onFailure { if (it !is CancellationException) _state.update { s -> s.copy(inMyList = !target) } }
         }
     }
+}
+
+/**
+ * Which season tab Details should show: on first load of a Season tile, that season; otherwise
+ * the play target's season; otherwise the first real season on first load or the current tab on
+ * a reload.
+ */
+internal fun pickSeasonIndex(
+    opened: BaseItemDto,
+    target: BaseItemDto?,
+    seasons: List<BaseItemDto>,
+    previousIndex: Int,
+    firstLoad: Boolean,
+): Int {
+    if (firstLoad && opened.type == BaseItemKind.SEASON) {
+        seasons.indexOfFirst { it.id == opened.id }.takeIf { it >= 0 }?.let { return it }
+    }
+    target?.seasonId?.let { sid -> seasons.indexOfFirst { it.id == sid } }?.takeIf { it >= 0 }?.let { return it }
+    return if (firstLoad) ItemFormat.defaultSeasonIndex(seasons)
+    else previousIndex.coerceAtMost((seasons.size - 1).coerceAtLeast(0))
 }
 
 class PersonViewModel(private val library: LibraryRepository, val session: ActiveSession, personId: String) : ViewModel() {

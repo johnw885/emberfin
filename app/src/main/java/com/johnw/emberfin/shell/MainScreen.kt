@@ -144,8 +144,8 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     val actions = remember(nav) {
         BrowseActions(
             open = { item -> openItem(nav, item) },
-            // A series has nothing to play directly: its page picks the next episode.
-            play = { item -> if (item.type in ContainerKinds) nav.details(item.id.toString()) else nav.play(item.id.toString()) },
+            // A series, season, collection or playlist has nothing to play directly: its page picks what to play.
+            play = { item -> if (isContainerKind(item.type)) nav.details(item.id.toString()) else nav.play(item.id.toString()) },
             toggleList = {},
         )
     }
@@ -220,20 +220,27 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
 /** Things with nothing to play directly: their page picks what to play. */
 private val ContainerKinds = setOf(
     org.jellyfin.sdk.model.api.BaseItemKind.SERIES,
+    org.jellyfin.sdk.model.api.BaseItemKind.SEASON,
     org.jellyfin.sdk.model.api.BaseItemKind.BOX_SET,
     org.jellyfin.sdk.model.api.BaseItemKind.PLAYLIST,
 )
 
-/** Movies and series open Details; episodes and home videos play straight away (Netflix does the same). */
+internal fun isContainerKind(kind: org.jellyfin.sdk.model.api.BaseItemKind): Boolean = kind in ContainerKinds
+
+/** Whether clicking an item opens its Details page instead of playing it straight away. */
+internal fun opensDetails(kind: org.jellyfin.sdk.model.api.BaseItemKind): Boolean = when (kind) {
+    org.jellyfin.sdk.model.api.BaseItemKind.MOVIE,
+    org.jellyfin.sdk.model.api.BaseItemKind.SERIES,
+    org.jellyfin.sdk.model.api.BaseItemKind.SEASON,
+    org.jellyfin.sdk.model.api.BaseItemKind.EPISODE,
+    org.jellyfin.sdk.model.api.BaseItemKind.BOX_SET,
+    org.jellyfin.sdk.model.api.BaseItemKind.PLAYLIST -> true
+    else -> false
+}
+
+/** Movies, series, seasons, episodes and collections open Details; home videos play straight away. */
 fun openItem(nav: AppNavigator, item: BaseItemDto) {
-    when (item.type) {
-        org.jellyfin.sdk.model.api.BaseItemKind.MOVIE,
-        org.jellyfin.sdk.model.api.BaseItemKind.SERIES,
-        org.jellyfin.sdk.model.api.BaseItemKind.EPISODE,
-        org.jellyfin.sdk.model.api.BaseItemKind.BOX_SET,
-        org.jellyfin.sdk.model.api.BaseItemKind.PLAYLIST -> nav.details(item.id.toString())
-        else -> nav.play(item.id.toString())
-    }
+    if (opensDetails(item.type)) nav.details(item.id.toString()) else nav.play(item.id.toString())
 }
 
 private fun BrowseActions.withList(toggle: (BaseItemDto) -> Unit) = BrowseActions(open, play, toggle)
