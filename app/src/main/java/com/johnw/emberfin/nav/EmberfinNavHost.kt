@@ -29,7 +29,6 @@ import com.johnw.emberfin.search.DeepLink
 import com.johnw.emberfin.search.SearchScreen
 import com.johnw.emberfin.settings.LicensesScreen
 import com.johnw.emberfin.settings.SettingsScreen
-import com.johnw.emberfin.syncplay.SyncPlay
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.Wordmark
 import kotlinx.coroutines.delay
@@ -42,14 +41,12 @@ import com.johnw.emberfin.remote.RemoteControl
 import org.jellyfin.sdk.model.api.PlayCommand
 
 /** What screens can ask the app to do. Kept small so screens don't know about routes. */
-class AppNavigator(private val nav: NavHostController, private val syncPlay: SyncPlay, private val preview: PreviewPlayer? = null) {
+class AppNavigator(private val nav: NavHostController, private val preview: PreviewPlayer? = null) {
     fun details(itemId: String) = nav.navigate(DetailsRoute(itemId))
     fun person(personId: String) = nav.navigate(PersonRoute(personId))
     fun play(itemId: String, startMs: Long = PlayerArgs.RESUME) {
         // One decoder at a time: the billboard's trailer goes before the player opens its own.
         preview?.release()
-        // In a SyncPlay group the whole group plays it; the group's queue update opens the player.
-        if (syncPlay.inGroup) return syncPlay.setQueue(itemId, startMs)
         nav.navigate(PlayerRoute(itemId, startMs))
     }
     fun search() = nav.navigate(SearchRoute) { launchSingleTop = true }
@@ -78,8 +75,7 @@ fun EmberfinNavHost(
 ) {
     val sessions: SessionManager = koinInject()
     val preview: PreviewPlayer = koinInject()
-    val syncPlay: SyncPlay = koinInject()
-    val app = remember(nav) { AppNavigator(nav, syncPlay, preview) }
+    val app = remember(nav) { AppNavigator(nav, preview) }
 
     // The server stopped accepting this profile's sign-in (token revoked or expired): sign in again.
     LaunchedEffect(Unit) {
@@ -125,17 +121,6 @@ fun EmberfinNavHost(
             preview.release()
             val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
             nav.navigate(route) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
-        }
-    }
-
-    // SyncPlay: the group switched to a title (someone pressed Play, or we joined mid-film).
-    LaunchedEffect(Unit) {
-        syncPlay.queue.collect { start ->
-            if (sessions.current.value == null) return@collect
-            preview.release()
-            val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
-            if (onPlayer) syncPlay.handingOver = true
-            nav.navigate(PlayerRoute(start.itemId, start.startMs)) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
         }
     }
 

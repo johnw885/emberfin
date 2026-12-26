@@ -17,7 +17,6 @@ import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.player.SeriesTracks
 import com.johnw.emberfin.remote.RemoteControl
 import com.johnw.emberfin.settings.SettingsStore
-import com.johnw.emberfin.syncplay.SyncPlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import org.koin.android.ext.android.inject
@@ -37,7 +36,6 @@ class EmberfinApp : Application(), SingletonImageLoader.Factory {
     val remote: RemoteControl by inject()
     val userData: UserDataVersion by inject()
     val health: ApiHealth by inject()
-    val syncPlay: SyncPlay by inject()
 
     override fun onCreate() {
         super.onCreate()
