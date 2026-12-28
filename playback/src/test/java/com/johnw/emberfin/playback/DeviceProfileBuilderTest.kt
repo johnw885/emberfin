@@ -90,6 +90,57 @@ class DeviceProfileBuilderTest {
         assertEquals("6", maxCh.value)
     }
 
+    @Test fun `OPTICAL_AC3 forces 6 audio channels even when HDMI EDID reports 2ch`() {
+        val caps2ch = streamer.copy(maxAudioChannels = 2)
+        val settings = PlaybackSettings(audioOutputMode = AudioOutputMode.OPTICAL_AC3)
+        val profile = DeviceProfileBuilder.from(caps2ch, settings).build(120_000_000)
+        assertEquals("6", profile.transcodingProfiles!!.single().maxAudioChannels)
+        val videoAudioMax = profile.codecProfiles!!.single { it.type == CodecType.VIDEO_AUDIO }
+            .conditions!!.single { it.property == ProfileConditionValue.AUDIO_CHANNELS }.value
+        assertEquals("6", videoAudioMax)
+    }
+
+    @Test fun `MANUAL preserves surround channel count above 2ch HDMI EDID when passthrough codecs enabled`() {
+        val caps2ch = streamer.copy(maxAudioChannels = 2)
+
+        val ac3Dts = PlaybackSettings(
+            audioOutputMode = AudioOutputMode.MANUAL,
+            passthroughCodecs = PassthroughCodecs(ac3 = true, eac3 = false, atmos = false, dts = true, dtsHd = false, trueHd = false),
+        )
+        val profile6 = DeviceProfileBuilder.from(caps2ch, ac3Dts).build(120_000_000)
+        assertEquals("6", profile6.transcodingProfiles!!.single().maxAudioChannels)
+        assertEquals(
+            "6",
+            profile6.codecProfiles!!.single { it.type == CodecType.VIDEO_AUDIO }
+                .conditions!!.single { it.property == ProfileConditionValue.AUDIO_CHANNELS }.value,
+        )
+
+        val trueHdProfile = PlaybackSettings(
+            audioOutputMode = AudioOutputMode.MANUAL,
+            passthroughCodecs = PassthroughCodecs(ac3 = true, eac3 = true, atmos = true, dts = true, dtsHd = true, trueHd = true),
+        )
+        val profile8 = DeviceProfileBuilder.from(caps2ch, trueHdProfile).build(120_000_000)
+        assertEquals("8", profile8.transcodingProfiles!!.single().maxAudioChannels)
+        assertEquals(
+            "8",
+            profile8.codecProfiles!!.single { it.type == CodecType.VIDEO_AUDIO }
+                .conditions!!.single { it.property == ProfileConditionValue.AUDIO_CHANNELS }.value,
+        )
+    }
+
+    @Test fun `MANUAL mode with FFmpeg disabled omits alac from direct play profile`() {
+        val settings = PlaybackSettings(
+            audioOutputMode = AudioOutputMode.MANUAL,
+            passthroughCodecs = PassthroughCodecs(ac3 = true, eac3 = false, atmos = false, dts = true, dtsHd = false, trueHd = false),
+            ffmpegAudioEnabled = false,
+        )
+        val profile = DeviceProfileBuilder.from(streamer, settings, ffmpegAvailable = false).build(120_000_000)
+        val directAudio = profile.directPlayProfiles!!.single().audioCodec!!.split(",")
+        assertFalse("alac" in directAudio)
+        assertTrue("ac3" in directAudio)
+        assertTrue("dts" in directAudio)
+    }
+
     @Test fun `video codecs and containers`() {
         val dp = DeviceProfileBuilder(streamer).build(120_000_000).directPlayProfiles!!.single()
         assertEquals("hevc,h264,av1,vp9", dp.videoCodec)

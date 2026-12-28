@@ -4,6 +4,7 @@ import com.johnw.emberfin.playback.Fixtures.audio
 import com.johnw.emberfin.playback.Fixtures.dvMovieStreams
 import org.jellyfin.sdk.model.api.AudioSpatialFormat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -141,5 +142,14 @@ class AudioTrackPolicyTest {
         val optical = AudioTrackPolicy(outputMode = AudioOutputMode.OPTICAL_AC3)
             .directPlayCodecs(setOf("eac3", "ac3", "aac", "truehd", "dts"))
         assertEquals(listOf("ac3", "aac", "mp3"), optical)
+
+        val manualNoFfmpeg = AudioTrackPolicy(
+            outputMode = AudioOutputMode.MANUAL,
+            passthroughCodecs = setOf("ac3", "dts"),
+            ffmpegAvailable = false,
+        ).directPlayCodecs(setOf("ac3", "aac", "alac"))
+        assertFalse("alac" in manualNoFfmpeg)
+        assertTrue("ac3" in manualNoFfmpeg)
+        assertTrue("dts" in manualNoFfmpeg)
     }
 }

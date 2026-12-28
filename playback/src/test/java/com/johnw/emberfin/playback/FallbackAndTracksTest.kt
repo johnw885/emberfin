@@ -49,6 +49,12 @@ class FallbackAndTracksTest {
         assertEquals(TrackTarget.Renegotiate, TrackMapper.audio(p, 99))
     }
 
+    @Test fun `switching to a SERVER_TRANSCODE audio track in direct-play MKV triggers Renegotiate`() {
+        val p = plan(transcoding = false)
+        assertEquals(TrackTarget.Renegotiate, TrackMapper.audio(p, 3, requiresServerTranscode = true))
+        assertEquals(TrackTarget.Embedded(2), TrackMapper.audio(p, 3, requiresServerTranscode = false))
+    }
+
     @Test fun `transcoded audio change needs a new stream`() {
         val p = plan(transcoding = true)
         assertEquals(TrackTarget.Embedded(0), TrackMapper.audio(p, 2))

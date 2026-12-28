@@ -100,6 +100,12 @@ class PlaybackController(
 
     private val audioOutputMode = settings.audioOutputMode
     private val ffmpegAudioEnabled = settings.ffmpegAudioEnabled
+    private val audioPolicy: AudioTrackPolicy = AudioTrackPolicy.from(
+        settings = settings,
+        caps = AndroidDeviceCapabilities.read(context),
+        ffmpegAvailable = ffmpegAudioEnabled &&
+            runCatching { androidx.media3.decoder.ffmpeg.FfmpegLibrary.isAvailable() }.getOrDefault(false),
+    )
 
     private val renderersFactory = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(
@@ -390,10 +396,12 @@ class PlaybackController(
         player.prepare()
     }
 
-    /** Switches audio inside the current stream. False = the stream doesn't carry it; renegotiate. */
+    /** Switches audio inside the current stream. False = the stream doesn't carry it or requires server transcode; renegotiate. */
     fun selectAudio(index: Int): Boolean {
         val current = plan ?: return false
-        if (TrackMapper.audio(current, index) is TrackTarget.Renegotiate) return false
+        val stream = current.streams.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == index }
+        val requiresServerTranscode = stream != null && audioPolicy.playbackMode(stream) == AudioPlaybackMode.SERVER_TRANSCODE
+        if (TrackMapper.audio(current, index, requiresServerTranscode) is TrackTarget.Renegotiate) return false
         audioIndex = index
         return applyAudio(index).also { if (it) reportProgressNow() }
     }
