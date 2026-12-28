@@ -43,7 +43,7 @@ import androidx.tv.material3.Text
 
 /** Layout constants shared by every browse screen (960×540 dp canvas). */
 object Dimens {
-    val ScreenPadding = 44.dp
+    val ScreenPadding = 48.dp
     val RowGap = 12.dp
     val TileGap = 12.dp
     val LandscapeTile = 204.dp

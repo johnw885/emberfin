@@ -2,11 +2,14 @@ package com.johnw.emberfin.details
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.johnw.emberfin.browse.EchoSuppressor
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.SeriesPlayTarget
 import com.johnw.emberfin.data.Thumbs
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.data.runCatchingCancellable
+import com.johnw.emberfin.shell.isContainerKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -37,8 +40,19 @@ data class DetailsState(
     val played: Boolean = false,
     /** What a collection or playlist holds. */
     val children: List<BaseItemDto> = emptyList(),
+    /** Playable item IDs for a playlist (used for PlayerRoute.queue). */
+    val playQueue: List<String> = emptyList(),
     val error: String? = null,
 )
+
+internal object ContainerPlayback {
+    fun playlistQueue(titleType: BaseItemKind, children: List<BaseItemDto>): List<String> =
+        if (titleType == BaseItemKind.PLAYLIST) children.filterNot { isContainerKind(it.type) }.map { it.id.toString() }
+        else emptyList()
+
+    fun pickTarget(children: List<BaseItemDto>): BaseItemDto? =
+        children.firstOrNull { it.userData?.played != true } ?: children.firstOrNull()
+}
 
 class DetailsViewModel(
     private val library: LibraryRepository,
@@ -75,10 +89,10 @@ class DetailsViewModel(
                     return@launch
                 }
                 coroutineScope {
-                    val similar = async { runCatching { library.similar(session, title.id) }.getOrDefault(emptyList()) }
-                    val trailers = async { if ((title.localTrailerCount ?: 0) > 0) runCatching { library.localTrailers(session, title.id) }.getOrNull() else null }
+                    val similar = async { runCatchingCancellable { library.similar(session, title.id) }.getOrDefault(emptyList()) }
+                    val trailers = async { if ((title.localTrailerCount ?: 0) > 0) runCatchingCancellable { library.localTrailers(session, title.id) }.getOrNull() else null }
                     // Seasons and the series' next episode in parallel (they don't depend on each other).
-                    val seasonsLoad = async { if (isSeries) runCatching { library.seasons(session, title.id) }.getOrDefault(emptyList()) else emptyList() }
+                    val seasonsLoad = async { if (isSeries) runCatchingCancellable { library.seasons(session, title.id) }.getOrDefault(emptyList()) else emptyList() }
                     val target = when {
                         !isSeries -> title.takeUnless { it.type == BaseItemKind.SEASON }
                         opened.type == BaseItemKind.EPISODE && _state.value.playTarget == null -> opened
@@ -113,19 +127,25 @@ class DetailsViewModel(
 
     /** A series' Play: the half-watched episode or Next Up, whichever was played more recently ([SeriesPlayTarget]). */
     private suspend fun seriesTarget(seriesId: org.jellyfin.sdk.model.UUID): BaseItemDto? = coroutineScope {
-        val resumable = async { runCatching { library.resume(session, limit = 1, seriesId = seriesId).firstOrNull() }.getOrNull() }
-        val nextUp = async { runCatching { library.nextUp(session, limit = 1, seriesId = seriesId, includeResumable = true).firstOrNull() }.getOrNull() }
-        val lastFinished = async { runCatching { library.lastFinishedEpisode(session, seriesId) }.getOrNull() }
+        val resumable = async { runCatchingCancellable { library.resume(session, limit = 1, seriesId = seriesId).firstOrNull() }.getOrNull() }
+        val nextUp = async { runCatchingCancellable { library.nextUp(session, limit = 1, seriesId = seriesId, includeResumable = true).firstOrNull() }.getOrNull() }
+        val lastFinished = async { runCatchingCancellable { library.lastFinishedEpisode(session, seriesId) }.getOrNull() }
         SeriesPlayTarget.choose(resumable.await(), nextUp.await(), lastFinished.await())
     }
 
     /** A collection or playlist: its items, and Play starts the first one not watched yet. */
     private suspend fun loadContainer(title: BaseItemDto) {
         val children = library.children(session, title)
-        val target = children.firstOrNull { it.userData?.played != true } ?: children.firstOrNull()
+        val picked = ContainerPlayback.pickTarget(children)
+        val resolvedTarget = if (picked?.type == BaseItemKind.SERIES) {
+            seriesTarget(picked.id) ?: picked
+        } else {
+            picked
+        }
+        val playQueue = ContainerPlayback.playlistQueue(title.type, children)
         _state.update {
             it.copy(
-                title = title, children = children, playTarget = target,
+                title = title, children = children, playTarget = resolvedTarget, playQueue = playQueue,
                 inMyList = title.userData?.isFavorite == true, thumbs = Thumbs.of(title.userData), error = null,
             )
         }
@@ -136,9 +156,13 @@ class DetailsViewModel(
         val before = _state.value.thumbs
         _state.update { it.copy(thumbs = thumbs) }
         viewModelScope.launch {
-            runCatching { library.setThumbs(session, title.id, thumbs) }
-                .onSuccess { data -> _state.update { it.copy(thumbs = Thumbs.of(data)) }; versions.bumpFrom(loaded) }
-                .onFailure { if (it !is CancellationException) _state.update { s -> s.copy(thumbs = before) } }
+            runCatchingCancellable { library.setThumbs(session, title.id, thumbs) }
+                .onSuccess { data ->
+                    _state.update { it.copy(thumbs = Thumbs.of(data)) }
+                    versions.bumpFrom(loaded)
+                    EchoSuppressor.recordLocal(versions.version.value)
+                }
+                .onFailure { _state.update { s -> s.copy(thumbs = before) } }
         }
     }
 
@@ -154,7 +178,7 @@ class DetailsViewModel(
         val season = st.seasons.getOrNull(index) ?: return
         episodesJob?.cancel()
         episodesJob = viewModelScope.launch {
-            val eps = runCatching { library.episodes(session, series.id, season.id) }.getOrDefault(emptyList())
+            val eps = runCatchingCancellable { library.episodes(session, series.id, season.id) }.getOrDefault(emptyList())
             _state.update { s ->
                 if (s.seasonIndex != index) s
                 else s.copy(episodes = eps, playTarget = if (pickTarget && s.playTarget == null) eps.firstOrNull() else s.playTarget)
@@ -171,9 +195,13 @@ class DetailsViewModel(
         val before = _state.value.played
         _state.update { it.copy(played = played) }
         viewModelScope.launch {
-            runCatching { library.setPlayed(session, title.id, played) }
-                .onSuccess { versions.bump(); load() }
-                .onFailure { if (it !is CancellationException) _state.update { s -> s.copy(played = before) } }
+            runCatchingCancellable { library.setPlayed(session, title.id, played) }
+                .onSuccess {
+                    versions.bumpFrom(loaded)
+                    EchoSuppressor.recordLocal(versions.version.value)
+                    load()
+                }
+                .onFailure { _state.update { s -> s.copy(played = before) } }
         }
     }
 
@@ -182,9 +210,13 @@ class DetailsViewModel(
         val target = !_state.value.inMyList
         _state.update { it.copy(inMyList = target) }
         viewModelScope.launch {
-            runCatching { library.setFavorite(session, title.id, target) }
-                .onSuccess { v -> _state.update { it.copy(inMyList = v) }; versions.bumpFrom(loaded) }
-                .onFailure { if (it !is CancellationException) _state.update { s -> s.copy(inMyList = !target) } }
+            runCatchingCancellable { library.setFavorite(session, title.id, target) }
+                .onSuccess { v ->
+                    _state.update { it.copy(inMyList = v) }
+                    versions.bumpFrom(loaded)
+                    EchoSuppressor.recordLocal(versions.version.value)
+                }
+                .onFailure { _state.update { s -> s.copy(inMyList = !target) } }
         }
     }
 }
@@ -219,8 +251,8 @@ class PersonViewModel(private val library: LibraryRepository, val session: Activ
     init {
         viewModelScope.launch {
             val id = personId.toUUID()
-            _person.value = runCatching { library.item(session, id) }.getOrNull()
-            _titles.value = runCatching { library.filmography(session, id) }.getOrDefault(emptyList())
+            _person.value = runCatchingCancellable { library.item(session, id) }.getOrNull()
+            _titles.value = runCatchingCancellable { library.filmography(session, id) }.getOrDefault(emptyList())
         }
     }
 }

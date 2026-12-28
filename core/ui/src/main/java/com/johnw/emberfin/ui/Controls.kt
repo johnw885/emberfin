@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -97,6 +99,7 @@ fun Badge(text: String, modifier: Modifier = Modifier, highlight: Boolean = fals
  * "2024 · 2h 14m · ★ 7.4  ● 87%  [PG-13] [4K] [DV] [Atmos]": the metadata line under a title.
  * [critic] is a percent score, [ageRating] a boxed badge; either is left out when null.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MetaLine(
     parts: List<String>,
@@ -106,7 +109,12 @@ fun MetaLine(
     critic: Int? = null,
     ageRating: String? = null,
 ) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        modifier,
+        itemVerticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         if (match != null) Text(match, style = EmberfinType.meta.copy(fontWeight = FontWeight.Bold), color = Emberfin.colors.match)
         if (parts.isNotEmpty()) Text(parts.joinToString("  ·  "), style = EmberfinType.meta, color = Emberfin.colors.onBackground.copy(alpha = 0.85f))
         if (critic != null) CriticScore(critic)

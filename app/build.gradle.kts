@@ -30,7 +30,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.johnw.emberfin"
+        applicationId = "io.github.johnw885.emberfin"
         minSdk = 28
         targetSdk = 37
         versionCode = appVersionCode
@@ -102,9 +102,12 @@ composeCompiler {
     includeComposeMappingFile = false
 }
 
-// No network during builds: licence texts come from the plugin's bundled SPDX set.
+// No network during builds: licence texts come from bundled SPDX raw resources (core/ui/res/raw).
 aboutLibraries {
     offlineMode = true
+    license {
+        mapLicensesToSpdx.set(true)
+    }
 }
 
 dependencies {
