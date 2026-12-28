@@ -15,6 +15,7 @@ import com.johnw.emberfin.data.CachedScreen
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.RowCodec
 import com.johnw.emberfin.data.ScreenCacheKeys
+import com.johnw.emberfin.data.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -73,6 +74,19 @@ interface SeriesTracksDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entity: SeriesTracksEntity)
+
+    @Query("DELETE FROM series_tracks WHERE `key` LIKE :prefix || '%' ESCAPE '\\'")
+    suspend fun deletePrefix(prefix: String)
+}
+
+object SeriesTracksKeys {
+    fun likePrefix(profileKey: String): String = buildString {
+        for (ch in profileKey) {
+            if (ch == '\\' || ch == '%' || ch == '_') append('\\')
+            append(ch)
+        }
+        append('/')
+    }
 }
 
 /**
@@ -97,7 +111,7 @@ abstract class EmberfinDatabase : RoomDatabase() {
 /** [RowCache] on Room: Home is drawn from here first on a warm start, then refreshed. */
 class RoomRowCache(private val dao: ScreenCacheDao) : RowCache {
     override suspend fun load(key: String): CachedScreen? = withContext(Dispatchers.IO) {
-        dao.get(key)?.let { runCatching { RowCodec.decodeScreen(it.json) }.getOrNull() }
+        dao.get(key)?.let { runCatchingCancellable { RowCodec.decodeScreen(it.json) }.getOrNull() }
     }
 
     override suspend fun save(key: String, billboard: BaseItemDto?, rows: List<CachedRow>) = withContext(Dispatchers.IO) {

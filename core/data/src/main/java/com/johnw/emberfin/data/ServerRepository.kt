@@ -20,7 +20,7 @@ class ServerRepository(private val factory: JellyfinClientFactory) {
      * reachable address wins, then the version check.
      */
     suspend fun check(input: String): Result<ServerInfo> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val typed = normalize(input)
             // With no scheme typed, let the SDK try both; with one, keep it (lower-cased).
             val query = if (hasScheme(input.trim())) typed else typed.removePrefix("http://")
@@ -44,7 +44,7 @@ class ServerRepository(private val factory: JellyfinClientFactory) {
 
     /** Users the server shows on its login screen (often none: admins usually hide them). */
     suspend fun publicUsers(url: String): List<UserDto> = withContext(Dispatchers.IO) {
-        runCatching { factory.create(url).userApi.getPublicUsers().content }.getOrDefault(emptyList())
+        runCatchingCancellable { factory.create(url).userApi.getPublicUsers().content }.getOrDefault(emptyList())
     }
 
     companion object {

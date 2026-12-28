@@ -31,7 +31,6 @@ import com.johnw.emberfin.settings.LicensesScreen
 import com.johnw.emberfin.settings.SettingsScreen
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.Wordmark
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
@@ -117,7 +116,11 @@ fun EmberfinNavHost(
     LaunchedEffect(Unit) {
         debugPlay.collect { route ->
             sessions.current.first { it != null }
-            delay(400) // let the start screen hand over to Main first
+            nav.currentBackStackEntryFlow.first { entry ->
+                !entry.destination.hasRoute<StartRoute>() &&
+                    !entry.destination.hasRoute<ProfilesRoute>() &&
+                    !entry.destination.hasRoute<AddProfileRoute>()
+            }
             preview.release()
             val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
             nav.navigate(route) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
@@ -129,7 +132,11 @@ fun EmberfinNavHost(
     LaunchedEffect(Unit) {
         deepLinks.collect { link ->
             sessions.current.first { it != null }
-            delay(400) // let the start screen hand over to Main first
+            nav.currentBackStackEntryFlow.first { entry ->
+                !entry.destination.hasRoute<StartRoute>() &&
+                    !entry.destination.hasRoute<ProfilesRoute>() &&
+                    !entry.destination.hasRoute<AddProfileRoute>()
+            }
             preview.release()
             when (link) {
                 is DeepLink.Details -> nav.navigate(DetailsRoute(link.itemId))

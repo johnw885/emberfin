@@ -2,6 +2,7 @@ package com.johnw.emberfin.player
 
 import com.johnw.emberfin.data.db.SeriesTracksDao
 import com.johnw.emberfin.data.db.SeriesTracksEntity
+import com.johnw.emberfin.data.db.SeriesTracksKeys
 import com.johnw.emberfin.playback.AudioPreference
 import com.johnw.emberfin.playback.SubtitlePreference
 import com.johnw.emberfin.playback.TrackPreference
@@ -26,6 +27,10 @@ class SeriesTracks(private val dao: SeriesTracksDao) {
                 subtitleTitle = subtitle.title, subtitleCodec = subtitle.codec,
             )
         }
+    }
+
+    suspend fun clearProfile(profileKey: String) = withContext(Dispatchers.IO) {
+        dao.deletePrefix(SeriesTracksKeys.likePrefix(profileKey))
     }
 
     private suspend fun update(profileKey: String, seriesId: String, change: (SeriesTracksEntity) -> SeriesTracksEntity) =

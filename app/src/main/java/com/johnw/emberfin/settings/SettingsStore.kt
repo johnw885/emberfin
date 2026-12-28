@@ -70,21 +70,23 @@ data class AppSettings(
         /** The settings [profile] sees (null: the plain keys, as before the split). */
         fun read(p: Preferences, profile: String? = null): AppSettings {
             val d = AppSettings()
-            fun <T> mine(key: Preferences.Key<T>): T? = profile?.let { p[Keys.scoped(key, it)] } ?: p[key]
+            fun <T> mine(key: Preferences.Key<T>, scoped: (Preferences.Key<T>, String) -> Preferences.Key<T>): T? =
+                profile?.let { p[scoped(key, it)] } ?: p[key]
             return AppSettings(
                 maxBitrate = p[Keys.MAX_BITRATE]?.takeIf { it > 0 } ?: d.maxBitrate,
                 preferAtmos = p[Keys.PREFER_ATMOS] ?: d.preferAtmos,
                 frameRateMode = p[Keys.FRAME_RATE]?.let { v -> FrameRateMode.entries.firstOrNull { it.name == v } } ?: d.frameRateMode,
                 watchNext = p[Keys.WATCH_NEXT] ?: d.watchNext,
                 segmentActions = SEGMENT_TYPES.associateWith { type ->
-                    mine(Keys.segment(type))?.let { v -> SegmentAction.entries.firstOrNull { it.name == v } } ?: d.segmentActions[type] ?: SegmentAction.IGNORE
+                    mine(Keys.segment(type), Keys::scopedString)?.let { v -> SegmentAction.entries.firstOrNull { it.name == v } }
+                        ?: d.segmentActions[type] ?: SegmentAction.IGNORE
                 },
-                autoplayNext = mine(Keys.AUTOPLAY_NEXT) ?: d.autoplayNext,
-                stillWatching = mine(Keys.STILL_WATCHING) ?: d.stillWatching,
-                subtitleScale = mine(Keys.SUBTITLE_SCALE) ?: d.subtitleScale,
-                subtitleBackground = mine(Keys.SUBTITLE_BACKGROUND) ?: d.subtitleBackground,
-                billboardTrailers = mine(Keys.BILLBOARD_TRAILERS) ?: d.billboardTrailers,
-                themeMusic = mine(Keys.THEME_MUSIC) ?: d.themeMusic,
+                autoplayNext = mine(Keys.AUTOPLAY_NEXT, Keys::scopedBoolean) ?: d.autoplayNext,
+                stillWatching = mine(Keys.STILL_WATCHING, Keys::scopedBoolean) ?: d.stillWatching,
+                subtitleScale = mine(Keys.SUBTITLE_SCALE, Keys::scopedFloat) ?: d.subtitleScale,
+                subtitleBackground = mine(Keys.SUBTITLE_BACKGROUND, Keys::scopedBoolean) ?: d.subtitleBackground,
+                billboardTrailers = mine(Keys.BILLBOARD_TRAILERS, Keys::scopedBoolean) ?: d.billboardTrailers,
+                themeMusic = mine(Keys.THEME_MUSIC, Keys::scopedBoolean) ?: d.themeMusic,
             )
         }
 
@@ -96,20 +98,26 @@ data class AppSettings(
          */
         fun write(p: MutablePreferences, s: AppSettings, profile: String? = null) {
             val before = read(p, profile)
-            fun <T> mine(key: Preferences.Key<T>, value: T, old: T?) {
-                if (profile == null) p[key] = value else if (value != old) p[Keys.scoped(key, profile)] = value
+            fun <T> mine(key: Preferences.Key<T>, scoped: (Preferences.Key<T>, String) -> Preferences.Key<T>, value: T, old: T?) {
+                if (profile == null) p[key] = value else if (value != old) p[scoped(key, profile)] = value
             }
             p[Keys.MAX_BITRATE] = s.maxBitrate
             p[Keys.PREFER_ATMOS] = s.preferAtmos
             p[Keys.FRAME_RATE] = s.frameRateMode.name
             p[Keys.WATCH_NEXT] = s.watchNext
-            s.segmentActions.forEach { (type, action) -> mine(Keys.segment(type), action.name, before.segmentActions[type]?.name) }
-            mine(Keys.AUTOPLAY_NEXT, s.autoplayNext, before.autoplayNext)
-            mine(Keys.STILL_WATCHING, s.stillWatching, before.stillWatching)
-            mine(Keys.SUBTITLE_SCALE, s.subtitleScale, before.subtitleScale)
-            mine(Keys.SUBTITLE_BACKGROUND, s.subtitleBackground, before.subtitleBackground)
-            mine(Keys.BILLBOARD_TRAILERS, s.billboardTrailers, before.billboardTrailers)
-            mine(Keys.THEME_MUSIC, s.themeMusic, before.themeMusic)
+            s.segmentActions.forEach { (type, action) -> mine(Keys.segment(type), Keys::scopedString, action.name, before.segmentActions[type]?.name) }
+            mine(Keys.AUTOPLAY_NEXT, Keys::scopedBoolean, s.autoplayNext, before.autoplayNext)
+            mine(Keys.STILL_WATCHING, Keys::scopedBoolean, s.stillWatching, before.stillWatching)
+            mine(Keys.SUBTITLE_SCALE, Keys::scopedFloat, s.subtitleScale, before.subtitleScale)
+            mine(Keys.SUBTITLE_BACKGROUND, Keys::scopedBoolean, s.subtitleBackground, before.subtitleBackground)
+            mine(Keys.BILLBOARD_TRAILERS, Keys::scopedBoolean, s.billboardTrailers, before.billboardTrailers)
+            mine(Keys.THEME_MUSIC, Keys::scopedBoolean, s.themeMusic, before.themeMusic)
+        }
+
+        /** Removes every per-profile key belonging to [profileKey]. */
+        fun clearProfile(p: MutablePreferences, profileKey: String) {
+            val prefix = Keys.profilePrefix(profileKey)
+            p.asMap().keys.filter { it.name.startsWith(prefix) }.forEach { p.remove(it) }
         }
     }
 
@@ -131,13 +139,19 @@ data class AppSettings(
         val PROFILE: List<Preferences.Key<*>> =
             listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC) + SEGMENT_TYPES.map(::segment)
 
-        /**
-         * [key] for one profile: `p/<profile>/<name>`. Preferences keys compare by name and the
-         * value's own type is what's stored, so the cast only carries the type along.
-         */
-        @Suppress("UNCHECKED_CAST")
-        fun <T> scoped(key: Preferences.Key<T>, profile: String): Preferences.Key<T> =
-            stringPreferencesKey("p/$profile/${key.name}") as Preferences.Key<T>
+        fun profilePrefix(profile: String): String = "p/$profile/"
+
+        fun scopedBoolean(key: Preferences.Key<Boolean>, profile: String): Preferences.Key<Boolean> =
+            booleanPreferencesKey("${profilePrefix(profile)}${key.name}")
+
+        fun scopedFloat(key: Preferences.Key<Float>, profile: String): Preferences.Key<Float> =
+            floatPreferencesKey("${profilePrefix(profile)}${key.name}")
+
+        fun scopedString(key: Preferences.Key<String>, profile: String): Preferences.Key<String> =
+            stringPreferencesKey("${profilePrefix(profile)}${key.name}")
+
+        fun scopedInt(key: Preferences.Key<Int>, profile: String): Preferences.Key<Int> =
+            intPreferencesKey("${profilePrefix(profile)}${key.name}")
     }
 }
 
@@ -174,5 +188,9 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
 
     suspend fun update(profileKey: String?, change: (AppSettings) -> AppSettings) {
         store.edit { p -> AppSettings.write(p, change(AppSettings.read(p, profileKey)), profileKey) }
+    }
+
+    suspend fun clearProfile(profileKey: String) {
+        store.edit { p -> AppSettings.clearProfile(p, profileKey) }
     }
 }

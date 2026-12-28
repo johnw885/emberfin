@@ -116,10 +116,34 @@ class AppSettingsTest {
         assertEquals(PlaybackSettings.DEFAULT_SEGMENT_ACTIONS[MediaSegmentType.INTRO], AppSettings.read(p, "srv/bob").segmentActions[MediaSegmentType.INTRO])
     }
 
-    @Test fun `every profile key is scoped under p slash`() {
-        AppSettings.Keys.PROFILE.forEach {
-            assertEquals("p/k/${it.name}", AppSettings.Keys.scoped(it, "k").name)
+    @Test fun `every profile key is scoped under p slash with typed key builders`() {
+        assertEquals("p/k/autoplay_next", AppSettings.Keys.scopedBoolean(AppSettings.Keys.AUTOPLAY_NEXT, "k").name)
+        assertEquals("p/k/still_watching", AppSettings.Keys.scopedBoolean(AppSettings.Keys.STILL_WATCHING, "k").name)
+        assertEquals("p/k/subtitle_scale", AppSettings.Keys.scopedFloat(AppSettings.Keys.SUBTITLE_SCALE, "k").name)
+        assertEquals("p/k/subtitle_background", AppSettings.Keys.scopedBoolean(AppSettings.Keys.SUBTITLE_BACKGROUND, "k").name)
+        assertEquals("p/k/billboard_trailers", AppSettings.Keys.scopedBoolean(AppSettings.Keys.BILLBOARD_TRAILERS, "k").name)
+        assertEquals("p/k/theme_music", AppSettings.Keys.scopedBoolean(AppSettings.Keys.THEME_MUSIC, "k").name)
+        AppSettings.SEGMENT_TYPES.forEach { type ->
+            val key = AppSettings.Keys.segment(type)
+            assertEquals("p/k/${key.name}", AppSettings.Keys.scopedString(key, "k").name)
         }
+        assertEquals("p/k/max_bitrate", AppSettings.Keys.scopedInt(AppSettings.Keys.MAX_BITRATE, "k").name)
         assertTrue(AppSettings.Keys.MAX_BITRATE !in AppSettings.Keys.PROFILE)
+    }
+
+    @Test fun `clearProfile deletes only that profile's scoped keys`() {
+        val p = mutablePreferencesOf()
+        AppSettings.write(p, AppSettings(maxBitrate = 20_000_000, autoplayNext = true))
+        AppSettings.write(p, AppSettings.read(p, "srv/1").copy(autoplayNext = false, subtitleScale = 1.5f), "srv/1")
+        AppSettings.write(p, AppSettings.read(p, "srv/10").copy(autoplayNext = false, subtitleScale = 0.8f), "srv/10")
+
+        AppSettings.clearProfile(p, "srv/1")
+
+        // srv/1 falls back to shared defaults; srv/10 and TV-wide keys are untouched.
+        assertEquals(true, AppSettings.read(p, "srv/1").autoplayNext)
+        assertEquals(1f, AppSettings.read(p, "srv/1").subtitleScale)
+        assertEquals(false, AppSettings.read(p, "srv/10").autoplayNext)
+        assertEquals(0.8f, AppSettings.read(p, "srv/10").subtitleScale)
+        assertEquals(20_000_000, AppSettings.read(p).maxBitrate)
     }
 }
