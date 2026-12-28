@@ -70,9 +70,10 @@ class AudioTrackPolicy(
                 addAll(LPCM_CODECS)
             }
             AudioOutputMode.MANUAL -> buildSet {
-                addAll(passthroughCodecs.map(::normalizeCodec))
                 addAll(BASE_NON_SURROUND_CODECS)
                 addAll(LPCM_CODECS)
+                if (!ffmpegAvailable) removeAll(FFMPEG_ONLY_CODECS)
+                addAll(passthroughCodecs.map(::normalizeCodec))
             }
         }
         return allowed.distinct().sortedWith(
@@ -189,7 +190,7 @@ class AudioTrackPolicy(
 
         private val BASE_NON_SURROUND_CODECS = setOf("aac", "mp3", "opus", "flac", "vorbis", "alac")
 
-        private val FFMPEG_ONLY_CODECS = setOf("truehd", "mlp", "dca", "dts", "dts-hd", "alac")
+        internal val FFMPEG_ONLY_CODECS = setOf("truehd", "mlp", "dca", "dts", "dts-hd", "alac")
 
         private val DEFAULT_DEVICE_AUDIO_CODECS = setOf("eac3", "ac3", "aac", "mp3", "opus", "flac", "vorbis")
 

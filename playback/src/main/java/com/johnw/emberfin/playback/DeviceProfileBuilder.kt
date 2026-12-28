@@ -103,8 +103,12 @@ class DeviceProfileBuilder(
         }
         AudioOutputMode.MANUAL -> {
             val selected = passthroughCodecs.toCodecSet()
-            val nonSurround = setOf("aac", "mp3", "opus", "flac", "vorbis", "alac") + AudioTrackPolicy.LPCM_CODECS
-            (selected + nonSurround).distinct().sortedWith(
+            val nonSurround = if (ffmpegEnabled) {
+                BASE_MANUAL_NON_SURROUND_CODECS
+            } else {
+                BASE_MANUAL_NON_SURROUND_CODECS - AudioTrackPolicy.FFMPEG_ONLY_CODECS
+            }
+            (selected + nonSurround + AudioTrackPolicy.LPCM_CODECS).distinct().sortedWith(
                 compareBy({ CODEC_PRIORITY.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it }),
             )
         }
@@ -123,7 +127,15 @@ class DeviceProfileBuilder(
     }
 
     private fun effectiveMaxAudioChannels(): Int = when (outputMode) {
-        AudioOutputMode.OPTICAL_AC3 -> caps.maxAudioChannels.coerceIn(2, 6)
+        AudioOutputMode.OPTICAL_AC3 -> 6
+        AudioOutputMode.MANUAL -> {
+            val minManualChannels = when {
+                passthroughCodecs.dtsHd || passthroughCodecs.trueHd -> 8
+                passthroughCodecs.ac3 || passthroughCodecs.eac3 || passthroughCodecs.atmos || passthroughCodecs.dts -> 6
+                else -> 2
+            }
+            maxOf(caps.maxAudioChannels, minManualChannels).coerceIn(2, 8)
+        }
         else -> caps.maxAudioChannels.coerceIn(2, 8)
     }
 
@@ -198,6 +210,7 @@ class DeviceProfileBuilder(
     companion object {
         const val DEFAULT_HLS_CONTAINER = "mp4"
         const val FALLBACK_HLS_CONTAINER = "ts"
+        private val BASE_MANUAL_NON_SURROUND_CODECS = setOf("aac", "mp3", "opus", "flac", "vorbis", "alac")
         private val VIDEO_ORDER = listOf("hevc", "h264", "av1", "vp9")
         private val CODEC_PRIORITY = listOf(
             "eac3", "truehd", "mlp", "dts", "dca", "dts-hd", "ac3", "aac",

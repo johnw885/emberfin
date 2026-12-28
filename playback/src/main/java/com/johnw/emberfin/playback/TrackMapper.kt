@@ -30,7 +30,8 @@ sealed interface TrackTarget {
 object TrackMapper {
     fun sideLoadedId(index: Int) = "jf-sub-$index"
 
-    fun audio(plan: StreamPlan, index: Int): TrackTarget {
+    fun audio(plan: StreamPlan, index: Int, requiresServerTranscode: Boolean = false): TrackTarget {
+        if (requiresServerTranscode) return TrackTarget.Renegotiate
         if (plan.isTranscoding) return if (index == plan.audioStreamIndex) TrackTarget.Embedded(0) else TrackTarget.Renegotiate
         return embeddedOrdinal(plan.streams, MediaStreamType.AUDIO, index)?.let { TrackTarget.Embedded(it) } ?: TrackTarget.Renegotiate
     }
