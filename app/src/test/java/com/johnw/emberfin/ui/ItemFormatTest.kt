@@ -1,6 +1,7 @@
 package com.johnw.emberfin.ui
 
 import org.jellyfin.sdk.model.UUID
+import org.jellyfin.sdk.model.api.AudioSpatialFormat
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.MediaProtocol
@@ -20,9 +21,9 @@ class ItemFormatTest {
     private val id = UUID(0L, 1L)
 
     private fun stream(type: MediaStreamType, index: Int, codec: String? = null, width: Int? = null, range: VideoRangeType? = null,
-                       channels: Int? = null, title: String? = null) = MediaStream(
+                       channels: Int? = null, title: String? = null, spatial: AudioSpatialFormat = AudioSpatialFormat.NONE) = MediaStream(
         type = type, index = index, codec = codec, width = width, videoRangeType = range ?: VideoRangeType.UNKNOWN,
-        channels = channels, displayTitle = title, isOriginal = false, isInterlaced = false, isDefault = false, isForced = false, isHearingImpaired = false, isExternal = false,
+        channels = channels, displayTitle = title, audioSpatialFormat = spatial, isOriginal = false, isInterlaced = false, isDefault = false, isForced = false, isHearingImpaired = false, isExternal = false,
         isTextSubtitleStream = type == MediaStreamType.SUBTITLE, supportsExternalStream = false,
     )
 
@@ -48,14 +49,29 @@ class ItemFormatTest {
         assertEquals(listOf("4K", "Dolby Vision", "Atmos", "5.1", "CC"), ItemFormat.badges(item))
     }
 
-    @Test fun trueHdAtmosAloneEarnsNoAtmosBadge() {
-        // Emberfin never plays TrueHD, so its Atmos doesn't count.
+    @Test fun trueHdAtmosEarnsAtmosAndSurroundBadges() {
         val item = withStreams(
             stream(MediaStreamType.VIDEO, 0, "hevc", width = 1920, range = VideoRangeType.SDR),
             stream(MediaStreamType.AUDIO, 1, "truehd", channels = 8, title = "TrueHD Atmos 7.1"),
             stream(MediaStreamType.AUDIO, 2, "ac3", channels = 2, title = "Stereo"),
         )
-        assertEquals(listOf("HD"), ItemFormat.badges(item))
+        assertEquals(listOf("HD", "Atmos", "5.1"), ItemFormat.badges(item))
+    }
+
+    @Test fun dtsSurroundTrackEarns51Badge() {
+        val item = withStreams(
+            stream(MediaStreamType.VIDEO, 0, "hevc", width = 3840, range = VideoRangeType.HDR10),
+            stream(MediaStreamType.AUDIO, 1, "dts", channels = 6, title = "English DTS 5.1"),
+        )
+        assertEquals(listOf("4K", "HDR10", "5.1"), ItemFormat.badges(item))
+    }
+
+    @Test fun spatialFormatAtmosEarnsAtmosBadge() {
+        val item = withStreams(
+            stream(MediaStreamType.VIDEO, 0, "hevc", width = 3840, range = VideoRangeType.HDR10),
+            stream(MediaStreamType.AUDIO, 1, "truehd", channels = 8, title = "English TrueHD 7.1", spatial = AudioSpatialFormat.DOLBY_ATMOS),
+        )
+        assertEquals(listOf("4K", "HDR10", "Atmos", "5.1"), ItemFormat.badges(item))
     }
 
     @Test fun dolbyVisionWithEnhancementLayerShowsHdr10() {

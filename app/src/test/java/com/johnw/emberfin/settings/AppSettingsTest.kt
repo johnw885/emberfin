@@ -1,11 +1,14 @@
 package com.johnw.emberfin.settings
 
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import com.johnw.emberfin.playback.AudioOutputMode
 import com.johnw.emberfin.playback.FrameRateMode
+import com.johnw.emberfin.playback.PassthroughCodecs
 import com.johnw.emberfin.playback.PlaybackSettings
 import com.johnw.emberfin.playback.SegmentAction
 import org.jellyfin.sdk.model.api.MediaSegmentType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,13 +21,29 @@ class AppSettingsTest {
 
     @Test fun `round trip keeps every value`() {
         val s = AppSettings(
-            maxBitrate = 20_000_000, preferAtmos = false, frameRateMode = FrameRateMode.ALWAYS,
+            maxBitrate = 20_000_000,
+            preferAtmos = false,
+            audioOutputMode = AudioOutputMode.MANUAL,
+            passthroughCodecs = PassthroughCodecs(ac3 = true, eac3 = true, atmos = false, dts = true, dtsHd = false, trueHd = true),
+            ffmpegAudioEnabled = false,
+            frameRateMode = FrameRateMode.ALWAYS,
             segmentActions = PlaybackSettings.DEFAULT_SEGMENT_ACTIONS + (MediaSegmentType.INTRO to SegmentAction.AUTO_SKIP),
-            autoplayNext = false, stillWatching = false, subtitleScale = 1.25f, subtitleBackground = false, billboardTrailers = false,
+            autoplayNext = false,
+            stillWatching = false,
+            subtitleScale = 1.25f,
+            subtitleBackground = false,
+            billboardTrailers = false,
         )
         val p = mutablePreferencesOf()
         AppSettings.write(p, s)
         assertEquals(s, AppSettings.read(p))
+    }
+
+    @Test fun `legacy preferAtmos false propagates to passthrough atmos when unset`() {
+        val p = mutablePreferencesOf(AppSettings.Keys.PREFER_ATMOS to false)
+        val s = AppSettings.read(p)
+        assertFalse(s.preferAtmos)
+        assertFalse(s.passthroughCodecs.atmos)
     }
 
     @Test fun `Watch Next is off by default and shared by every profile`() {
@@ -41,17 +60,63 @@ class AppSettingsTest {
     }
 
     @Test fun `unknown stored values fall back to defaults`() {
-        val p = mutablePreferencesOf(AppSettings.Keys.FRAME_RATE to "SOMETIMES", AppSettings.Keys.MAX_BITRATE to 0)
+        val p = mutablePreferencesOf(
+            AppSettings.Keys.FRAME_RATE to "SOMETIMES",
+            AppSettings.Keys.AUDIO_OUTPUT_MODE to "MAGIC",
+            AppSettings.Keys.MAX_BITRATE to 0,
+        )
         val s = AppSettings.read(p)
         assertEquals(FrameRateMode.SEAMLESS, s.frameRateMode)
+        assertEquals(AudioOutputMode.AUTO, s.audioOutputMode)
         assertEquals(PlaybackSettings.DEFAULT_MAX_BITRATE, s.maxBitrate)
     }
 
     @Test fun `playback settings follow the app settings`() {
-        val pb = AppSettings(maxBitrate = 10_000_000, frameRateMode = FrameRateMode.OFF, subtitleScale = 0.8f).playback()
+        val codecs = PassthroughCodecs(ac3 = true, eac3 = false, atmos = false, dts = true, dtsHd = true, trueHd = false)
+        val pb = AppSettings(
+            maxBitrate = 10_000_000,
+            frameRateMode = FrameRateMode.OFF,
+            subtitleScale = 0.8f,
+            audioOutputMode = AudioOutputMode.MANUAL,
+            passthroughCodecs = codecs,
+            ffmpegAudioEnabled = false,
+        ).playback()
         assertEquals(10_000_000, pb.maxStreamingBitrate)
         assertEquals(FrameRateMode.OFF, pb.frameRateMode)
         assertEquals(0.8f, pb.subtitleScale)
+        assertEquals(AudioOutputMode.MANUAL, pb.audioOutputMode)
+        assertEquals(codecs, pb.passthroughCodecs)
+        assertEquals(false, pb.ffmpegAudioEnabled)
+    }
+
+    @Test fun `audio output options and passthrough summary cover all modes`() {
+        assertEquals(AudioOutputMode.entries.size, SettingsOptions.audioOutputModes.size)
+        AudioOutputMode.entries.forEach { mode ->
+            assertTrue(SettingsOptions.audioOutputHint(mode).isNotBlank())
+        }
+        assertEquals("AC-3, E-AC-3, Atmos", SettingsOptions.passthroughSummary(PassthroughCodecs()))
+        assertEquals(
+            "PCM only",
+            SettingsOptions.passthroughSummary(PassthroughCodecs(ac3 = false, eac3 = false, atmos = false, dts = false, dtsHd = false, trueHd = false)),
+        )
+    }
+
+    @Test fun `hasCustomSubtitles tracks explicit subtitle customization per profile`() {
+        val p = mutablePreferencesOf()
+        assertFalse(AppSettings.hasCustomSubtitles(p, "srv/alice"))
+
+        // Updating a non-subtitle TV setting at null scope must not mark subtitles as customized.
+        AppSettings.write(p, AppSettings.read(p).copy(maxBitrate = 20_000_000), null)
+        assertFalse(AppSettings.hasCustomSubtitles(p, "srv/alice"))
+
+        // Customizing subtitle scale for alice only marks alice.
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").copy(subtitleScale = 1.25f), "srv/alice")
+        assertTrue(AppSettings.hasCustomSubtitles(p, "srv/alice"))
+        assertFalse(AppSettings.hasCustomSubtitles(p, "srv/bob"))
+
+        // Clearing alice restores uncustomized state.
+        AppSettings.clearProfile(p, "srv/alice")
+        assertFalse(AppSettings.hasCustomSubtitles(p, "srv/alice"))
     }
 
     @Test fun `every offered segment type has choices and a label`() {

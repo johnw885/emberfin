@@ -2,6 +2,7 @@ package com.johnw.emberfin.player
 
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryRepository
+import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.ui.Art
 import com.johnw.emberfin.ui.ItemFormat
 import kotlinx.coroutines.CoroutineScope
@@ -59,7 +60,7 @@ class EpisodesPanelController(
         val seriesId = item.seriesId ?: return
         _panel.value = EpisodesPanel(loading = true)
         scope.launch {
-            val seasons = runCatching { library.seasons(session, seriesId) }.getOrDefault(emptyList())
+            val seasons = runCatchingCancellable { library.seasons(session, seriesId) }.getOrDefault(emptyList())
             val tabs = seasons.map { SeasonTab(it.id.toString(), it.name ?: "Season ${it.indexNumber ?: ""}".trim()) }
             val selected = tabs.indexOfFirst { it.id == (item.seasonId ?: item.parentId)?.toString() }.coerceAtLeast(0)
             if (_panel.value == null) return@launch
@@ -90,8 +91,9 @@ class EpisodesPanelController(
             return
         }
         scope.launch {
-            val list = seasonEpisodes[season.id] ?: runCatching { library.episodes(session, seriesId, season.id.toUUID()) }
-                .getOrDefault(emptyList()).also { seasonEpisodes[season.id] = it }
+            val list = seasonEpisodes[season.id] ?: runCatchingCancellable { library.episodes(session, seriesId, season.id.toUUID()) }
+                .onSuccess { seasonEpisodes[season.id] = it }
+                .getOrDefault(emptyList())
             val panel = _panel.value ?: return@launch
             if (panel.season != index) return@launch
             _panel.value = panel.copy(episodes = list.map { it.toCard(item.id) }, loading = false)

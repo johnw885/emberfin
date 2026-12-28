@@ -37,8 +37,10 @@ CI runs exactly that on every pull request; please make sure it passes locally f
   Emberfin is Apache-2.0.
 - Emberfin follows familiar streaming-app *patterns* with its own brand: no other service's name,
   logo, colours, fonts or sounds, and no Jellyfin logo or claims of being an official Jellyfin app.
-- Audio: Dolby TrueHD and DTS tracks are never picked or listed. Changes to `AudioTrackPolicy` keep
-  that rule.
+- Audio: `AudioTrackPolicy` picks tracks by preferred language, then non-commentary main tracks,
+  then playability/codec fit across passthrough, on-TV FFmpeg decoding, and server transcode. Keep
+  the LGPL-2.1+ FFmpeg decoder isolated in `playback/ffmpeg-decoder` (`--disable-everything`, no
+  `--enable-gpl` or `--enable-nonfree`), and test changes across the `AudioOutputMode` options.
 
 ## Releases
 

@@ -24,8 +24,17 @@ build it yourself and sideload it.
   - direct play first, with a device profile built from the TV's real decoders, HDR types and audio
     outputs; direct stream or transcode only when needed, and an automatic fallback chain;
   - Dolby Vision (profiles 5 and 8; profile 7 plays its HDR10 base layer), HDR10, HDR10+ and HLG;
-  - Dolby Digital Plus / Atmos and Dolby Digital passthrough. Dolby TrueHD and DTS tracks are never
-    picked or listed; the player chooses an E-AC-3, AC-3 or AAC track instead;
+  - 3-layer audio playback (Dolby Digital Plus / Atmos, Dolby Digital, DTS, DTS-HD, and Dolby
+    TrueHD):
+    - **Layer 1 (Device & Receiver Passthrough):** queries live Android `AudioCapabilities` and
+      passes supported bitstreams straight to your TV or AVR;
+    - **Layer 2 (On-TV LGPL FFmpeg Decoding):** decodes DTS, DTS-HD, TrueHD, MLP, FLAC, ALAC and
+      more directly on the TV to PCM (`libffmpegJNI.so`) when your sink can't take the bitstream;
+    - **Layer 3 (Server Transcode):** only falls back to server audio transcoding when needed
+      (for example in *Optical / ARC (AC-3 5.1)* mode or when on-TV decoding is turned off).
+    Four Audio Output modes (*Automatic*, *Optical / ARC*, *Decode on TV*, *Manual passthrough*)
+    let you match any TV, soundbar or receiver, and the audio menu labels each track *Direct*,
+    *Decode on TV* or *Server transcode*;
   - trickplay thumbnails while scrubbing, Skip Intro/Recap buttons and a next-episode countdown from
     Jellyfin's media segments;
   - an Episodes panel inside the player, "More like this" over a movie's credits and after the end,
@@ -40,9 +49,10 @@ build it yourself and sideload it.
   button, Jellyfin web's "Play on") can start playback on the TV and control play/pause, seeking,
   next/previous and audio/subtitle tracks, and send messages to the screen. Rows refresh by themselves
   when watched state changes elsewhere.
-- **Settings**: streaming quality cap, Atmos preference, frame-rate matching, what to do at intros,
-  recaps, previews, commercials and credits, autoplay, subtitle size and background, profiles and
-  sign-out, and open-source licences.
+- **Settings**: streaming quality cap, audio output mode and passthrough codecs, on-TV FFmpeg audio
+  decoding, Atmos preference, frame-rate matching, what to do at intros, recaps, previews,
+  commercials and credits, autoplay, subtitle size and background, profiles and sign-out, and
+  open-source licences.
 - Copes with a server that goes away (a retry banner while cached rows stay usable) and with a sign-in
   the server revoked (back to the sign-in screen).
 - No analytics, no Google Play Services, no tracking: the app only talks to your own server.
@@ -114,5 +124,7 @@ Signed release APKs are attached to [GitHub Releases](https://github.com/johnw88
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party licences are listed in the app under
+Apache-2.0 for Emberfin's own code; the bundled FFmpeg audio decoder
+(`playback/ffmpeg-decoder`, `libffmpegJNI.so`) is licensed under the LGPL-2.1-or-later. See
+[LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party licences are listed in the app under
 Settings → Open-source licences.

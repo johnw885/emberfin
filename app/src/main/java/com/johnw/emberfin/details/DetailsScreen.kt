@@ -52,7 +52,6 @@ import com.johnw.emberfin.browse.pivotTo
 import com.johnw.emberfin.browse.stopHorizontalExit
 import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.nav.AppNavigator
-import com.johnw.emberfin.playback.AudioTrackPolicy
 import com.johnw.emberfin.player.PlayerArgs
 import com.johnw.emberfin.shell.isContainerKind
 import com.johnw.emberfin.ui.EndsAt
@@ -78,7 +77,6 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PersonKind
-import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -94,12 +92,8 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
     val api = vm.session.api
     val listState = rememberLazyListState()
     val restore = remember { FocusRequester() }
-    val themeMusic: ThemeMusic = koinInject()
-    val playItem: (String, Long) -> Unit = remember(nav, themeMusic) {
-        { id, startMs ->
-            themeMusic.stopNow()
-            nav.play(id, startMs)
-        }
+    val playItem: (String, Long, List<String>) -> Unit = remember(nav) {
+        { id, startMs, queue -> nav.play(id, startMs, queue) }
     }
 
     BackHandler { nav.back() }
@@ -157,7 +151,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                     progress = ItemFormat.progress(ep),
                                     played = ItemFormat.played(ep),
                                     onLongClick = com.johnw.emberfin.browse.itemMenuAction(ep),
-                                    onClick = { playItem(ep.id.toString(), PlayerArgs.RESUME) },
+                                    onClick = { playItem(ep.id.toString(), PlayerArgs.RESUME, emptyList()) },
                                     modifier = m.track("ep:${ep.id}"),
                                 )
                             }
@@ -270,7 +264,7 @@ private fun Header(
     state: DetailsState,
     title: BaseItemDto,
     nav: AppNavigator,
-    playItem: (String, Long) -> Unit,
+    playItem: (String, Long, List<String>) -> Unit,
     modifier: Modifier,
     track: (String) -> Modifier,
 ) {
@@ -312,16 +306,16 @@ private fun Header(
                 onClick = {
                     target?.let {
                         if (isContainerKind(it.type)) nav.details(it.id.toString())
-                        else playItem(it.id.toString(), PlayerArgs.RESUME)
+                        else playItem(it.id.toString(), PlayerArgs.RESUME, state.playQueue)
                     }
                 },
                 modifier = track("play"),
             )
             if (resume) {
-                ActionButton("Restart", icon = EmberfinIcons.Restart, onClick = { playItem(target!!.id.toString(), 0) }, modifier = track("restart"))
+                ActionButton("Restart", icon = EmberfinIcons.Restart, onClick = { playItem(target!!.id.toString(), 0, state.playQueue) }, modifier = track("restart"))
             }
             state.trailerId?.let { id ->
-                ActionButton("Trailer", icon = EmberfinIcons.Episodes, onClick = { playItem(id, 0) }, modifier = track("trailer"))
+                ActionButton("Trailer", icon = EmberfinIcons.Episodes, onClick = { playItem(id, 0, emptyList()) }, modifier = track("trailer"))
             }
             ActionButton(
                 "My List", icon = if (state.inMyList) EmberfinIcons.Check else EmberfinIcons.Plus,
@@ -405,7 +399,7 @@ private fun Section(title: String, modifier: Modifier = Modifier, content: @Comp
 private fun About(playable: BaseItemDto, title: BaseItemDto) {
     val streams = playable.mediaSources?.firstOrNull()?.mediaStreams ?: playable.mediaStreams.orEmpty()
     val video = streams.firstOrNull { it.type == MediaStreamType.VIDEO }
-    val audio = streams.filter { it.type == MediaStreamType.AUDIO && !AudioTrackPolicy.isBanned(it.codec) }
+    val audio = streams.filter { it.type == MediaStreamType.AUDIO }
         .map { it.displayTitle ?: listOfNotNull(it.language, it.codec?.uppercase()).joinToString(" ") }
     val subs = streams.filter { it.type == MediaStreamType.SUBTITLE }
         .map { it.displayTitle ?: it.language ?: "Unknown" }.distinct()
