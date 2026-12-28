@@ -63,4 +63,20 @@ class BrowseUiFixesTest {
         // Outside the echo window, genuine remote changes must NOT be suppressed.
         assertFalse(EchoSuppressor.shouldSuppress(loaded, remoteBump = true, nowMs = 1_000L + EchoSuppressor.ECHO_WINDOW_MS))
     }
+
+    @Test fun itemMenuChangeBumpsFromCurrentTabLoadedAndInvokesOnChangedOnce() {
+        val versions = UserDataVersion()
+        val homeLoaded = UserDataVersion.Loaded().apply { mark(versions.version.value) }
+        val moviesLoaded = UserDataVersion.Loaded().apply { mark(versions.version.value) }
+        var activeLoaded: UserDataVersion.Loaded? = homeLoaded
+        var changedCount = 0
+
+        // Simulate switching from Home to Movies before the menu action fires.
+        activeLoaded = moviesLoaded
+        applyItemMenuChange(versions, activeLoaded, onChanged = { changedCount++ }, recordLocal = { EchoSuppressor.recordLocal(it, nowMs = 500L) })
+
+        assertEquals(1, changedCount)
+        assertFalse(moviesLoaded.isStale(versions.version.value))
+        assertTrue(homeLoaded.isStale(versions.version.value))
+    }
 }

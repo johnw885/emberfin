@@ -193,7 +193,7 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabAlpha.value }.onFocusChanged { contentFocused.value = it.hasFocus }) {
         CompositionLocalProvider(LocalAutoFocus provides autoFocus) {
-        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = actions.open, onChanged = bumpReload, loaded = loadedRef.current) {
+        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = actions.open, onChanged = bumpReload, loaded = { loadedRef.current }) {
         holder.SaveableStateProvider(current.name) {
             when (current) {
                 Tab.Home -> {
