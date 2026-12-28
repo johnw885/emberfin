@@ -47,6 +47,8 @@ data class StreamPlan(
     /** The file's container ("mkv") and bitrate (bits/s), for the stream info panel. */
     val container: String? = null,
     val sourceBitrate: Int? = null,
+    /** The HLS segment container (`mp4` or `ts`) requested/used for transcoding, or null for direct play. */
+    val hlsContainer: String? = null,
 ) {
     val isTranscoding: Boolean get() = playMethod == PlayMethod.TRANSCODE
 }
@@ -64,19 +66,31 @@ data class PlaybackRequest(
     val startPositionMs: Long = 0,
     /** The series' remembered choice; used only where the index above is null. */
     val trackPreference: TrackPreference? = null,
+    /** HLS segment container when transcoding (`mp4` primary, `ts` fallback). */
+    val hlsContainer: String = DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
 )
 
 class PlaybackException(message: String) : Exception(message)
 
 /**
  * PlaybackInfo -> stream URL. Two calls when needed: the first learns the item's tracks so
- * [AudioTrackPolicy] can pick one (the server's default may be TrueHD), the second asks for
- * that track. The decision itself is the pure [decide] so it can be unit-tested.
+ * [AudioTrackPolicy] can pick one, the second asks for that track. The decision itself is the pure
+ * [decide] so it can be unit-tested.
  */
 class PlaybackNegotiator(
     private val profile: () -> DeviceProfile,
     private val audioPolicy: AudioTrackPolicy,
+    private val profileForContainer: ((String) -> DeviceProfile)? = null,
 ) {
+    constructor(
+        audioPolicy: AudioTrackPolicy,
+        profileForContainer: (String) -> DeviceProfile,
+    ) : this(
+        profile = { profileForContainer(DeviceProfileBuilder.DEFAULT_HLS_CONTAINER) },
+        audioPolicy = audioPolicy,
+        profileForContainer = profileForContainer,
+    )
+
     suspend fun plan(api: ApiClient, request: PlaybackRequest): StreamPlan = withContext(Dispatchers.IO) {
         var info = fetch(api, request)
         val source = info.mediaSources.firstOrNull { request.mediaSourceId == null || it.id == request.mediaSourceId }
@@ -105,6 +119,7 @@ class PlaybackNegotiator(
     private suspend fun fetch(api: ApiClient, r: PlaybackRequest): PlaybackInfoResponse {
         val directPlay = r.tier == PlaybackTier.DIRECT_PLAY
         val allowCopy = r.tier != PlaybackTier.TRANSCODE
+        val deviceProfile = profileForContainer?.invoke(r.hlsContainer) ?: profile()
         return api.mediaInfoApi.getPostedPlaybackInfo(
             itemId = r.itemId,
             data = PlaybackInfoDto(
@@ -114,7 +129,7 @@ class PlaybackNegotiator(
                 audioStreamIndex = r.audioStreamIndex,
                 subtitleStreamIndex = r.subtitleStreamIndex,
                 mediaSourceId = r.mediaSourceId,
-                deviceProfile = profile(),
+                deviceProfile = deviceProfile,
                 enableDirectPlay = directPlay,
                 enableDirectStream = allowCopy,
                 enableTranscoding = true,
@@ -170,6 +185,11 @@ class PlaybackNegotiator(
                 else -> throw PlaybackException("The server can't stream this item to this device")
             }
             val externals = externalSubtitles(streams, base)
+            val resolvedHlsContainer = if (method == PlayMethod.TRANSCODE) {
+                StreamInfoText.queryParam(url, "SegmentContainer")?.lowercase() ?: request.hlsContainer
+            } else {
+                null
+            }
             return StreamPlan(
                 itemId = request.itemId,
                 url = url,
@@ -185,6 +205,7 @@ class PlaybackNegotiator(
                 burnedSubtitleIndex = burnedSubtitle(method, request.subtitleStreamIndex, streams, externals),
                 container = source.container,
                 sourceBitrate = source.bitrate,
+                hlsContainer = resolvedHlsContainer,
             )
         }
 

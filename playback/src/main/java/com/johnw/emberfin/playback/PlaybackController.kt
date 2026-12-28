@@ -5,8 +5,8 @@ import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.view.Display
 import android.util.Log
+import android.view.Display
 import android.view.SurfaceHolder
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -27,6 +27,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -43,13 +46,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.model.api.MediaStreamType
+import org.jellyfin.sdk.model.api.PlayMethod
 import org.jellyfin.sdk.model.api.VideoRangeType
+import java.util.Locale
 
 /**
  * One ExoPlayer + Media3 [MediaSession] for the life of the player screen. Each [load] plays a
  * [StreamPlan] (a new item, or the same item after a fallback or a track change that needed a
  * new stream) and reports it to the server. The MediaSession is what makes the remote's
- * play/pause keys and HDMI-CEC work.
+ * play/pause, stop, and next/previous keys and HDMI-CEC work.
  */
 @OptIn(UnstableApi::class)
 class PlaybackController(
@@ -70,6 +75,15 @@ class PlaybackController(
          * MediaSession). True = the screen handled it (Play on "Are you still watching?").
          */
         fun onSessionPlayPause(play: Boolean): Boolean = false
+
+        /** Stop requested via MediaSession / HDMI-CEC (B14). */
+        fun onSessionStop() {}
+
+        /** Next item requested via MediaSession / HDMI-CEC (B14). */
+        fun onSessionNext() {}
+
+        /** Previous item requested via MediaSession / HDMI-CEC (B14). */
+        fun onSessionPrevious() {}
     }
 
     private val main = CoroutineScope(Dispatchers.Main)
@@ -84,8 +98,42 @@ class PlaybackController(
         MediaCodecUtil.getDecoderInfos(mime, secure, tunneling)
     }
 
+    private val audioOutputMode = settings.audioOutputMode
+    private val ffmpegAudioEnabled = settings.ffmpegAudioEnabled
+
+    private val renderersFactory = object : DefaultRenderersFactory(context) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioOutputPlaybackParams: Boolean,
+        ): AudioSink {
+            if (audioOutputMode == AudioOutputMode.DECODE_PCM) {
+                @Suppress("DEPRECATION")
+                return DefaultAudioSink.Builder()
+                    .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                    .build()
+            }
+            return DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                .build()
+        }
+    }.apply {
+        setEnableDecoderFallback(true)
+        setMediaCodecSelector(codecSelector)
+        setExtensionRendererMode(
+            when {
+                !ffmpegAudioEnabled -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                audioOutputMode == AudioOutputMode.DECODE_PCM -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            },
+        )
+    }
+
     val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true).setMediaCodecSelector(codecSelector))
+        .setRenderersFactory(renderersFactory)
         .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
@@ -96,13 +144,18 @@ class PlaybackController(
         .build()
 
     /**
-     * What the MediaSession drives: the player, with play/pause going through [onSessionPlayPause]
-     * so media keys follow the screen's rules (the refresh-rate wait, "Are you still watching?").
+     * What the MediaSession drives: the player, with play/pause/stop/next/previous going through
+     * [listener] so media keys follow the screen's rules (the refresh-rate wait, "Are you still watching?").
      */
     private val sessionPlayer = object : ForwardingPlayer(player) {
         override fun play() = onSessionPlayPause(play = true)
         override fun pause() = onSessionPlayPause(play = false)
         override fun setPlayWhenReady(playWhenReady: Boolean) = onSessionPlayPause(playWhenReady)
+        override fun stop() = listener.onSessionStop()
+        override fun seekToNext() = listener.onSessionNext()
+        override fun seekToNextMediaItem() = listener.onSessionNext()
+        override fun seekToPrevious() = listener.onSessionPrevious()
+        override fun seekToPreviousMediaItem() = listener.onSessionPrevious()
     }
 
     private val mediaSession: MediaSession = MediaSession.Builder(context, sessionPlayer)
@@ -121,7 +174,8 @@ class PlaybackController(
 
     private var reporter: ProgressReporter? = null
     private var started = false
-    private var tracksApplied = false
+    private var audioApplied = false
+    private var subtitleApplied = false
     private var progressJob: Job? = null
     private var released = false
     /** The current stream's error came in its last seconds and the player treats it as the end. */
@@ -134,6 +188,7 @@ class PlaybackController(
     /** Set while playback waits for the TV to finish a refresh-rate switch (see [holdForDisplaySwitch]). */
     private var displayHold: Job? = null
     private var displayListener: DisplayManager.DisplayListener? = null
+    private var holdTargetMode: Int = 0
     /** Whether playback starts when the hold ends: it was playing (or Play was pressed during the hold). */
     private var resumeAfterHold = false
     private val _holdingForDisplay = MutableStateFlow(false)
@@ -163,9 +218,20 @@ class PlaybackController(
                 applyFrameRate()
             }
         })
+        val preferredMimes = when (audioOutputMode) {
+            AudioOutputMode.OPTICAL_AC3 -> arrayOf(MimeTypes.AUDIO_AC3, MimeTypes.AUDIO_AAC)
+            else -> arrayOf(
+                MimeTypes.AUDIO_E_AC3_JOC,
+                MimeTypes.AUDIO_E_AC3,
+                MimeTypes.AUDIO_TRUEHD,
+                MimeTypes.AUDIO_DTS_HD,
+                MimeTypes.AUDIO_DTS,
+                MimeTypes.AUDIO_AC3,
+                MimeTypes.AUDIO_AAC,
+            )
+        }
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            // A safety net before our explicit choice lands: prefer Dolby, never TrueHD/DTS.
-            .setPreferredAudioMimeTypes(MimeTypes.AUDIO_E_AC3_JOC, MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_AC3, MimeTypes.AUDIO_AAC)
+            .setPreferredAudioMimeTypes(*preferredMimes)
             .build()
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -177,10 +243,12 @@ class PlaybackController(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                if (!tracksApplied && !tracks.isEmpty) {
-                    tracksApplied = true
-                    applyAudio(audioIndex)
-                    applySubtitle(subtitleIndex)
+                if (tracks.isEmpty) return
+                if (!audioApplied && tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
+                    audioApplied = applyAudio(audioIndex)
+                }
+                if (!subtitleApplied) {
+                    subtitleApplied = applySubtitle(subtitleIndex)
                 }
             }
 
@@ -229,11 +297,19 @@ class PlaybackController(
      * Dolby bitstream. So playback waits for the switch, then a moment for the TV, then starts.
      * Gives up waiting after [FrameRatePolicy.SWITCH_TIMEOUT_MS] (the TV may refuse the mode).
      * Runs for a paused load too: then it stays paused afterwards.
+     * If [targetMode] changes mid-hold, the wait restarts for the new mode while preserving resume state (B19d).
      */
     private fun holdForDisplaySwitch(targetMode: Int) {
-        if (displayHold != null) return
+        if (displayHold != null) {
+            if (holdTargetMode == targetMode) return
+            val keepResume = resumeAfterHold || player.playWhenReady
+            endDisplayHold(resume = false)
+            resumeAfterHold = keepResume
+        } else {
+            resumeAfterHold = player.playWhenReady
+        }
         val dm = displays ?: return
-        resumeAfterHold = player.playWhenReady
+        holdTargetMode = targetMode
         if (player.playWhenReady) player.playWhenReady = false
         _holdingForDisplay.value = true
         val started = System.currentTimeMillis()
@@ -248,7 +324,7 @@ class PlaybackController(
         }
         displayListener = l
         dm.registerDisplayListener(l, Handler(Looper.getMainLooper()))
-        Log.i(TAG, "Holding playback for the display's refresh-rate switch")
+        Log.i(TAG, "Holding playback for the display's refresh-rate switch (mode $targetMode)")
         displayHold = main.launch {
             while (isActive) {
                 val now = System.currentTimeMillis()
@@ -266,6 +342,7 @@ class PlaybackController(
     private fun endDisplayHold(resume: Boolean) {
         displayListener?.let { displays?.unregisterDisplayListener(it) }
         displayListener = null
+        holdTargetMode = 0
         val hold = displayHold ?: return
         displayHold = null
         hold.cancel()
@@ -278,13 +355,13 @@ class PlaybackController(
         endDisplayHold(resume = false)
         finishReporting(failed = false)
         this.plan = plan
-        dvBaseLayerOnly = !plan.isTranscoding &&
-            DolbyVisionPolicy.decodeBaseLayerOnly(plan.streams.firstOrNull { it.type == MediaStreamType.VIDEO }?.videoRangeType)
+        dvBaseLayerOnly = DolbyVisionPolicy.decodeBaseLayerOnly(plan)
         audioIndex = plan.audioStreamIndex
         subtitleIndex = plan.subtitleStreamIndex?.takeIf { it >= 0 }
         reporter = ProgressReporter(api, plan, reportScope)
         started = false
-        tracksApplied = false
+        audioApplied = false
+        subtitleApplied = false
         errorIsEnd = false
         _cues.value = emptyList()
 
@@ -333,8 +410,10 @@ class PlaybackController(
         val current = plan ?: return false
         if (index == null) return true
         val target = TrackMapper.audio(current, index) as? TrackTarget.Embedded ?: return false
+        val stream = current.streams.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == index }
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-        val group = groups.getOrNull(target.ordinal) ?: return false
+        val matched = TrackMapper.matchEmbeddedGroup(stream, target.ordinal, groups.map { it.toTrackInfo() })
+        val group = matched?.let { groups.getOrNull(it) } ?: return false
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
             .build()
@@ -347,7 +426,12 @@ class PlaybackController(
         val group = when (val target = TrackMapper.subtitle(current, index)) {
             TrackTarget.Off, TrackTarget.BurnedIn -> null
             is TrackTarget.SideLoaded -> groups.firstOrNull { g -> g.getTrackFormat(0).id?.endsWith(target.id) == true }
-            is TrackTarget.Embedded -> groups.filterNot { g -> g.getTrackFormat(0).id?.contains("jf-sub-") == true }.getOrNull(target.ordinal)
+            is TrackTarget.Embedded -> {
+                val stream = current.streams.firstOrNull { it.type == MediaStreamType.SUBTITLE && it.index == index }
+                val embeddedGroups = groups.filterNot { g -> g.getTrackFormat(0).id?.contains("jf-sub-") == true }
+                val matched = TrackMapper.matchEmbeddedGroup(stream, target.ordinal, embeddedGroups.map { it.toTrackInfo() })
+                matched?.let { embeddedGroups.getOrNull(it) }
+            }
             TrackTarget.Renegotiate -> return false
         }
         val params = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -360,6 +444,17 @@ class PlaybackController(
         player.trackSelectionParameters = params.build()
         if (group == null) _cues.value = emptyList()
         return index == null || group != null || current.burnedSubtitleIndex == index
+    }
+
+    private fun Tracks.Group.toTrackInfo(): ExoTrackInfo {
+        val f = getTrackFormat(0)
+        return ExoTrackInfo(
+            id = f.id,
+            language = f.language,
+            mimeType = f.sampleMimeType,
+            channelCount = f.channelCount.takeIf { it > 0 } ?: 0,
+            label = f.label,
+        )
     }
 
     fun togglePlayPause() {
@@ -416,7 +511,10 @@ class PlaybackController(
         progressJob?.cancel()
         val r = reporter ?: return
         reporter = null
-        if (!started) return
+        if (!started) {
+            r.cancelTranscode()
+            return
+        }
         r.stop(player.currentPosition, failed, onReported)
     }
 
@@ -453,13 +551,52 @@ class PlaybackController(
 
 /** Dolby Vision streams the player decodes as plain HEVC (their HDR10 base layer). Pure, so it's unit-tested. */
 object DolbyVisionPolicy {
+    private val VIDEO_TRANSCODE_REASONS = setOf(
+        "videocodecnotsupported",
+        "videoresolutionnotsupported",
+        "videobitratenotsupported",
+        "videoframeratenotsupported",
+        "videolevelnotsupported",
+        "videoprofilenotsupported",
+        "videorangetypenotsupported",
+        "videorangenotsupported",
+        "containerbitrateexceedslimit",
+        "anamorphicvideonotsupported",
+        "interlacedvideonotsupported",
+        "refframesnotsupported",
+        "subtitlecodecnotsupported",
+    )
+
     /**
      * Profile 7 (dual layer). No TV decoder handles its enhancement layer properly, and the server
-     * can only get rid of it with a full software transcode, so we direct-play and let the HEVC
-     * decoder skip the enhancement-layer NAL units: the picture is the HDR10 base layer.
+     * can only get rid of it with a full software transcode, so we direct-play (or copy video in a
+     * direct-stream remux) and let the HEVC decoder skip the enhancement-layer NAL units: the
+     * picture is the HDR10 base layer.
      */
     fun decodeBaseLayerOnly(range: VideoRangeType?): Boolean =
         range == VideoRangeType.DOVI_WITH_EL || range == VideoRangeType.DOVI_WITH_ELHDR10_PLUS
+
+    /**
+     * True when [plan] plays a Profile 7 stream whose video track is NOT re-encoded (covers both
+     * Direct Play and Direct Stream video-copy remuxes — B2).
+     */
+    fun decodeBaseLayerOnly(plan: StreamPlan): Boolean {
+        val range = plan.streams.firstOrNull { it.type == MediaStreamType.VIDEO }?.videoRangeType
+        if (!decodeBaseLayerOnly(range)) return false
+        return !isVideoReencoded(plan)
+    }
+
+    fun isVideoReencoded(plan: StreamPlan): Boolean {
+        if (plan.playMethod != PlayMethod.TRANSCODE) return false
+        if (plan.tier == PlaybackTier.TRANSCODE) return true
+        if (plan.burnedSubtitleIndex != null) return true
+        val reasons = StreamInfoText.queryParam(plan.url, "TranscodeReasons")
+            ?.split(',')
+            ?.map { it.trim().lowercase(Locale.ROOT) }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        return reasons.any { it in VIDEO_TRANSCODE_REASONS }
+    }
 }
 
 /** Which refresh rate to ask the display for. Pure, so it's unit-tested. */

@@ -164,9 +164,15 @@ object StreamInfoText {
         MimeTypes.AUDIO_E_AC3_JOC -> "E-AC-3 Atmos"
         MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
         MimeTypes.AUDIO_AC3 -> "AC-3"
+        MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+        MimeTypes.AUDIO_DTS -> "DTS"
+        MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+        MimeTypes.AUDIO_DTS_EXPRESS -> "DTS Express"
+        MimeTypes.AUDIO_DTS_UHD_P2 -> "DTS:X"
         MimeTypes.AUDIO_AAC -> "AAC"
         MimeTypes.AUDIO_OPUS -> "Opus"
         MimeTypes.AUDIO_FLAC -> "FLAC"
+        MimeTypes.AUDIO_ALAC -> "ALAC"
         MimeTypes.AUDIO_MPEG -> "MP3"
         MimeTypes.AUDIO_VORBIS -> "Vorbis"
         MimeTypes.AUDIO_RAW -> "PCM"
@@ -226,6 +232,13 @@ class StreamStats : AnalyticsListener {
         private set
 
     fun attachTo(player: ExoPlayer) = player.addAnalyticsListener(this)
+
+    fun reset() {
+        videoDecoder = null
+        audioDecoder = null
+        audioTrack = null
+        bandwidthBps = null
+    }
 
     override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
         videoDecoder = decoderName

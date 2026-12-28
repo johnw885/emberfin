@@ -5,7 +5,6 @@ import com.johnw.emberfin.playback.Fixtures.sub
 import com.johnw.emberfin.playback.Fixtures.video
 import org.jellyfin.sdk.model.api.MediaStream
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TrackMemoryTest {
@@ -35,13 +34,17 @@ class TrackMemoryTest {
         assertEquals(ResolvedTracks(audioIndex = 2, subtitleIndex = 4), TrackMemory.resolve(pref, episodeB, policy))
     }
 
-    @Test fun `a remembered choice never lands on TrueHD or DTS`() {
-        val pref = TrackPreference(audio = AudioPreference("eng", title = "eng truehd"))
-        assertEquals(2, TrackMemory.resolve(pref, episodeB, policy).audioIndex)
+    @Test fun `remembered TrueHD track resolves in AUTO mode when FFmpeg is enabled`() {
+        val pref = TrackPreference(audio = TrackMemory.audioFrom(episodeB, 1))
+        assertEquals(1, TrackMemory.resolve(pref, episodeB, policy).audioIndex)
     }
 
-    @Test fun `a banned track is never remembered`() {
-        assertNull(TrackMemory.audioFrom(episodeB, 1))
+    @Test fun `remembered TrueHD falls back to AC-3 in OPTICAL_AC3 or when FFmpeg is disabled`() {
+        val pref = TrackPreference(audio = AudioPreference("eng", title = "eng truehd"))
+        val optical = AudioTrackPolicy(outputMode = AudioOutputMode.OPTICAL_AC3)
+        assertEquals(2, TrackMemory.resolve(pref, episodeB, optical).audioIndex)
+        val noFfmpeg = AudioTrackPolicy(ffmpegAvailable = false)
+        assertEquals(2, TrackMemory.resolve(pref, episodeB, noFfmpeg).audioIndex)
     }
 
     @Test fun `subtitles off is remembered as off`() {

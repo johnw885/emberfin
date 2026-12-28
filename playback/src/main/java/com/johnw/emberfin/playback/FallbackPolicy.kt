@@ -2,13 +2,17 @@ package com.johnw.emberfin.playback
 
 /**
  * Decides whether a player error should move down the fallback chain
- * (direct play -> direct stream -> transcode). Only decoder, audio-output and container errors
- * qualify; network and server errors would fail the same way at every tier.
+ * (direct play -> direct stream (fMP4) -> direct stream (TS) -> transcode).
+ * Only decoder, audio-output, container-parsing and unspecified HLS IO errors qualify;
+ * network/HTTP errors would fail the same way at every tier.
  */
 object FallbackPolicy {
     // Media3 PlaybackException error codes (copied so this stays plain Kotlin).
+    const val ERROR_IO_UNSPECIFIED = 2000
     const val ERROR_PARSING_CONTAINER_MALFORMED = 3001
+    const val ERROR_PARSING_MANIFEST_MALFORMED = 3002
     const val ERROR_PARSING_CONTAINER_UNSUPPORTED = 3003
+    const val ERROR_PARSING_MANIFEST_UNSUPPORTED = 3004
     const val ERROR_DECODER_INIT_FAILED = 4001
     const val ERROR_DECODER_QUERY_FAILED = 4002
     const val ERROR_DECODING_FAILED = 4003
@@ -17,11 +21,25 @@ object FallbackPolicy {
     const val ERROR_AUDIO_TRACK_INIT_FAILED = 5001
     const val ERROR_AUDIO_TRACK_WRITE_FAILED = 5002
 
+    data class FallbackStep(
+        val tier: PlaybackTier,
+        val hlsContainer: String = DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
+    )
+
     private val FALLBACK_ERRORS = setOf(
-        ERROR_PARSING_CONTAINER_MALFORMED, ERROR_PARSING_CONTAINER_UNSUPPORTED,
+        ERROR_PARSING_CONTAINER_MALFORMED, ERROR_PARSING_MANIFEST_MALFORMED,
+        ERROR_PARSING_CONTAINER_UNSUPPORTED, ERROR_PARSING_MANIFEST_UNSUPPORTED,
         ERROR_DECODER_INIT_FAILED, ERROR_DECODER_QUERY_FAILED, ERROR_DECODING_FAILED,
         ERROR_DECODING_FORMAT_EXCEEDS_CAPABILITIES, ERROR_DECODING_FORMAT_UNSUPPORTED,
         ERROR_AUDIO_TRACK_INIT_FAILED, ERROR_AUDIO_TRACK_WRITE_FAILED,
+    )
+
+    private val FMP4_FALLBACK_ERRORS = setOf(
+        ERROR_IO_UNSPECIFIED,
+        ERROR_PARSING_CONTAINER_MALFORMED,
+        ERROR_PARSING_MANIFEST_MALFORMED,
+        ERROR_PARSING_CONTAINER_UNSUPPORTED,
+        ERROR_PARSING_MANIFEST_UNSUPPORTED,
     )
 
     fun next(tier: PlaybackTier): PlaybackTier? = when (tier) {
@@ -34,8 +52,32 @@ object FallbackPolicy {
     fun onError(errorCode: Int, current: PlaybackTier): PlaybackTier? =
         if (qualifies(errorCode)) next(current) else null
 
+    /**
+     * Container-aware fallback: when fMP4 (`mp4`) HLS fails with a parsing or unspecified IO error,
+     * step to MPEG-TS (`ts`) at the same tier before escalating to full video transcoding.
+     */
+    fun onError(errorCode: Int, current: PlaybackTier, hlsContainer: String): FallbackStep? = when (current) {
+        PlaybackTier.DIRECT_PLAY ->
+            if (qualifies(errorCode)) FallbackStep(PlaybackTier.DIRECT_STREAM, DeviceProfileBuilder.DEFAULT_HLS_CONTAINER) else null
+        PlaybackTier.DIRECT_STREAM -> when {
+            hlsContainer == DeviceProfileBuilder.DEFAULT_HLS_CONTAINER && isFmp4FallbackError(errorCode) ->
+                FallbackStep(PlaybackTier.DIRECT_STREAM, DeviceProfileBuilder.FALLBACK_HLS_CONTAINER)
+            qualifies(errorCode) ->
+                FallbackStep(PlaybackTier.TRANSCODE, hlsContainer)
+            else -> null
+        }
+        PlaybackTier.TRANSCODE -> when {
+            hlsContainer == DeviceProfileBuilder.DEFAULT_HLS_CONTAINER && (isFmp4FallbackError(errorCode) || qualifies(errorCode)) ->
+                FallbackStep(PlaybackTier.TRANSCODE, DeviceProfileBuilder.FALLBACK_HLS_CONTAINER)
+            else -> null
+        }
+    }
+
     /** A decoder, audio-output or container error: the kind a simpler stream can fix. */
     fun qualifies(errorCode: Int): Boolean = errorCode in FALLBACK_ERRORS
+
+    /** True for errors that an fMP4 -> MPEG-TS HLS container switch can recover from. */
+    fun isFmp4FallbackError(errorCode: Int): Boolean = errorCode in FMP4_FALLBACK_ERRORS
 
     /** Media3's IO error codes (2000–2999): the stream from the server failed, not this device's decoders. */
     fun isIoError(errorCode: Int): Boolean = errorCode in 2000..2999

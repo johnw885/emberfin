@@ -24,9 +24,10 @@ object ServerDataSource {
     fun factory(serverUrl: String?, authorizationHeader: String): DataSource.Factory {
         val upstream = OkHttpDataSource.Factory(client).setUserAgent(USER_AGENT)
         val server = serverUrl?.let(::origin)
-        return ResolvingDataSource.Factory(upstream) { spec ->
+        val authorized = ResolvingDataSource.Factory(upstream) { spec ->
             if (isServer(spec.uri.toString(), server)) spec.withAdditionalHeaders(mapOf("Authorization" to authorizationHeader)) else spec
         }
+        return TfdtSanitizingDataSource.Factory(authorized)
     }
 
     /** scheme://host:port, so http://x:8096/a and http://x:8096/b match. Null for anything that isn't http(s). */

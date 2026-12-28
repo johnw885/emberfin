@@ -14,6 +14,40 @@ enum class SegmentAction { SKIP_BUTTON, AUTO_SKIP, NEXT_UP, IGNORE }
  */
 enum class FrameRateMode { OFF, SEAMLESS, ALWAYS }
 
+/**
+ * How audio output is routed to the TV or receiver.
+ * - AUTO: Query Android device capabilities and decode unsupported formats (DTS, TrueHD, etc.) on TV via FFmpeg.
+ * - OPTICAL_AC3: Optical / legacy ARC receiver limited to AC-3 5.1; transcodes other surround formats to AC-3.
+ * - DECODE_PCM: Decode all audio on TV to PCM (disables bitstream passthrough).
+ * - MANUAL: Pass through only the codecs enabled in [PassthroughCodecs].
+ */
+enum class AudioOutputMode { AUTO, OPTICAL_AC3, DECODE_PCM, MANUAL }
+
+/** Compressed bitstream codecs allowed for passthrough when [AudioOutputMode.MANUAL] is active. */
+data class PassthroughCodecs(
+    val ac3: Boolean = true,
+    val eac3: Boolean = true,
+    val atmos: Boolean = true,
+    val dts: Boolean = false,
+    val dtsHd: Boolean = false,
+    val trueHd: Boolean = false,
+) {
+    fun toCodecSet(): Set<String> = buildSet {
+        if (ac3) add("ac3")
+        if (eac3 || atmos) add("eac3")
+        if (dts || dtsHd) {
+            add("dts")
+            add("dca")
+        }
+        if (trueHd) {
+            add("truehd")
+            add("mlp")
+        }
+    }
+
+    val allowsAtmos: Boolean get() = eac3 && atmos
+}
+
 /** Player preferences, written by the settings screen (the app's `SettingsStore`). */
 data class PlaybackSettings(
     /** Quality cap in bits/s. Files above it are transcoded down. */
@@ -28,6 +62,9 @@ data class PlaybackSettings(
     val frameRateMode: FrameRateMode = FrameRateMode.SEAMLESS,
     val subtitleScale: Float = 1f,
     val subtitleBackground: Boolean = true,
+    val audioOutputMode: AudioOutputMode = AudioOutputMode.AUTO,
+    val passthroughCodecs: PassthroughCodecs = PassthroughCodecs(),
+    val ffmpegAudioEnabled: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_MAX_BITRATE = 120_000_000

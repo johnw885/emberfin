@@ -2,6 +2,16 @@ package com.johnw.emberfin.playback
 
 import org.jellyfin.sdk.model.api.MediaStream
 import org.jellyfin.sdk.model.api.MediaStreamType
+import java.util.Locale
+
+/** Plain metadata for one ExoPlayer track group so [TrackMapper] matching can be unit-tested. */
+data class ExoTrackInfo(
+    val id: String?,
+    val language: String?,
+    val mimeType: String?,
+    val channelCount: Int = 0,
+    val label: String? = null,
+)
 
 /** Where a Jellyfin track lives in ExoPlayer, and how a track change must be made. */
 sealed interface TrackTarget {
@@ -41,4 +51,88 @@ object TrackMapper {
     fun embeddedOrdinal(streams: List<MediaStream>, type: MediaStreamType, index: Int): Int? =
         streams.filter { it.type == type && !it.isExternal }.sortedBy { it.index }
             .indexOfFirst { it.index == index }.takeIf { it >= 0 }
+
+    /**
+     * Matches an embedded [TrackTarget.Embedded] against ExoPlayer's [groups] by ID, language,
+     * codec/MIME, channel count, and label before falling back to [expectedOrdinal] (B12).
+     */
+    fun matchEmbeddedGroup(stream: MediaStream?, expectedOrdinal: Int, groups: List<ExoTrackInfo>): Int? {
+        if (groups.isEmpty()) return null
+        if (stream == null) return expectedOrdinal.takeIf { it in groups.indices }
+
+        val targetLang = AudioTrackPolicy.normalizeLanguage(stream.language)
+        val targetCodec = stream.codec?.lowercase(Locale.ROOT)?.trim()
+        val targetChannels = stream.channels ?: 0
+        val targetIndexStr = stream.index.toString()
+
+        var bestIdx: Int? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (i in groups.indices) {
+            val g = groups[i]
+            var score = 0
+
+            val gLang = AudioTrackPolicy.normalizeLanguage(g.language)
+            if (targetLang != null && gLang != null) {
+                score += if (targetLang == gLang) 4 else -4
+            }
+
+            val codecMatch = codecMatchesMime(targetCodec, g.mimeType)
+            if (codecMatch != null) {
+                score += if (codecMatch) 4 else -4
+            }
+
+            if (targetChannels > 0 && g.channelCount > 0) {
+                score += if (targetChannels == g.channelCount) 2 else -2
+            }
+
+            val gLabel = g.label?.trim()?.takeIf { it.isNotEmpty() }
+            if (gLabel != null) {
+                val matchesLabel = stream.title?.equals(gLabel, ignoreCase = true) == true ||
+                    stream.displayTitle?.equals(gLabel, ignoreCase = true) == true
+                if (matchesLabel) score += 3
+            }
+
+            if (g.id != null && g.id == targetIndexStr) {
+                score += 2
+            }
+
+            if (i == expectedOrdinal) {
+                score += 1
+            }
+
+            if (score > bestScore) {
+                bestScore = score
+                bestIdx = i
+            }
+        }
+
+        return bestIdx ?: expectedOrdinal.takeIf { it in groups.indices }
+    }
+
+    internal fun codecMatchesMime(codec: String?, mime: String?): Boolean? {
+        val c = codec?.lowercase(Locale.ROOT)?.trim() ?: return null
+        val m = mime?.lowercase(Locale.ROOT)?.trim() ?: return null
+        return when (c) {
+            "ac3" -> m == "audio/ac3"
+            "eac3" -> m == "audio/eac3" || m == "audio/eac3-joc"
+            "truehd", "mlp" -> m == "audio/true-hd"
+            "dts", "dca", "dts-hd" -> m.startsWith("audio/vnd.dts")
+            "aac" -> m == "audio/mp4a-latm" || m == "audio/aac"
+            "flac" -> m == "audio/flac"
+            "alac" -> m == "audio/alac"
+            "opus" -> m == "audio/opus"
+            "vorbis" -> m == "audio/vorbis"
+            "mp3" -> m == "audio/mpeg"
+            "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le" -> m == "audio/raw"
+            "srt", "subrip" -> m == "application/x-subrip" || m.contains("subrip")
+            "ass", "ssa" -> m == "text/x-ssa"
+            "pgs", "pgssub" -> m == "application/pgs"
+            "dvdsub", "vobsub" -> m == "application/vobsub"
+            "dvbsub" -> m == "application/dvbsubs"
+            "vtt", "webvtt" -> m == "text/vtt" || m == "application/x-mp4-vtt"
+            "mov_text" -> m == "application/x-quicktime-tx3g" || m == "text/vtt"
+            else -> null
+        }
+    }
 }
