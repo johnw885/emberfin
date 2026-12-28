@@ -35,7 +35,7 @@ Play-like result straight away, install the APK together with the `.dm` file AGP
 
 ```powershell
 adb install-multiple -r app-release.apk baselineProfiles\0\app-release.dm
-adb shell dumpsys package com.johnw.emberfin | findstr "status="   # expect speed-profile, reason install-dm
+adb shell dumpsys package io.github.johnw885.emberfin | findstr "status="   # expect speed-profile, reason install-dm
 ```
 
 `baselineProfiles\0` is for Android 12+ (API 31+), `baselineProfiles\1` for Android 9–11

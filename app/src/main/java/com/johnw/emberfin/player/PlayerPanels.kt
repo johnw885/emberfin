@@ -59,8 +59,18 @@ fun BoxScope.EpisodesPanelView(panel: EpisodesPanel, row: EpisodesRow, episode: 
         Text("Episodes", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 56.dp))
         Spacer(Modifier.height(10.dp))
         if (panel.seasons.size > 1) {
-            Row(Modifier.padding(start = 48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                panel.seasons.forEachIndexed { i, s ->
+            val seasonsState = rememberLazyListState()
+            LaunchedEffect(panel.season, panel.seasons.size) {
+                if (panel.season in panel.seasons.indices) {
+                    seasonsState.animateScrollToItem((panel.season - 1).coerceAtLeast(0))
+                }
+            }
+            LazyRow(
+                state = seasonsState,
+                contentPadding = PaddingValues(horizontal = 56.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(panel.seasons, key = { _, s -> s.id }) { i, s ->
                     val selected = i == panel.season
                     val focused = selected && row == EpisodesRow.SEASONS
                     Box(

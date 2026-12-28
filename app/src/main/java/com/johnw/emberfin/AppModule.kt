@@ -47,7 +47,18 @@ fun appModule(app: EmberfinApp) = module {
     single { JellyfinClientFactory(get(), get(), BuildConfig.VERSION_NAME, get()) }
     single { ServerRepository(get()) }
     single { AuthRepository(get()) }
-    single { SessionManager(get(), get(), get(), get(), get(), get<RowCache>()) }
+    single {
+        SessionManager(
+            factory = get(),
+            store = get(),
+            legacy = get(),
+            health = get(),
+            scope = get(),
+            rowCache = get<RowCache>(),
+            seriesTracks = get<EmberfinDatabase>().seriesTracks(),
+            onProfileCleared = { key -> get<SettingsStore>().clearProfile(key) },
+        )
+    }
     single { LibraryRepository() }
     single { UserDataVersion() }
     single { EmberfinDatabase.create(get()) }

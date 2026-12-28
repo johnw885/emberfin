@@ -34,6 +34,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.johnw.emberfin.nav.AppNavigator
+import com.johnw.emberfin.playback.AudioOutputMode
 import com.johnw.emberfin.profiles.PinPad
 import com.johnw.emberfin.ui.ChoiceDialog
 import com.johnw.emberfin.ui.Dimens
@@ -113,8 +114,71 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                 }
             }
             item {
-                SettingRow("Prefer Dolby Atmos", onOff(s.preferAtmos), hint = "Picks a DD+ Atmos track over plain DD+ when both exist") {
-                    vm.update { it.copy(preferAtmos = !it.preferAtmos) }
+                SettingRow(
+                    "Audio output",
+                    SettingsOptions.label(SettingsOptions.audioOutputModes, s.audioOutputMode),
+                    hint = SettingsOptions.audioOutputHint(s.audioOutputMode),
+                ) {
+                    pick("Audio output", SettingsOptions.audioOutputModes, s.audioOutputMode) { a, v ->
+                        a.copy(audioOutputMode = v)
+                    }
+                }
+            }
+            if (s.audioOutputMode == AudioOutputMode.MANUAL) {
+                item {
+                    SettingRow("Passthrough: AC-3 (Dolby Digital)", onOff(s.passthroughCodecs.ac3)) {
+                        vm.update { it.copy(passthroughCodecs = it.passthroughCodecs.copy(ac3 = !it.passthroughCodecs.ac3)) }
+                    }
+                }
+                item {
+                    SettingRow("Passthrough: E-AC-3 (Dolby Digital Plus)", onOff(s.passthroughCodecs.eac3)) {
+                        vm.update { it.copy(passthroughCodecs = it.passthroughCodecs.copy(eac3 = !it.passthroughCodecs.eac3)) }
+                    }
+                }
+                item {
+                    SettingRow("Passthrough: Dolby Atmos (E-AC-3 JOC)", onOff(s.passthroughCodecs.atmos)) {
+                        vm.update {
+                            val next = !it.passthroughCodecs.atmos
+                            it.copy(preferAtmos = next, passthroughCodecs = it.passthroughCodecs.copy(atmos = next))
+                        }
+                    }
+                }
+                item {
+                    SettingRow("Passthrough: DTS", onOff(s.passthroughCodecs.dts)) {
+                        vm.update { it.copy(passthroughCodecs = it.passthroughCodecs.copy(dts = !it.passthroughCodecs.dts)) }
+                    }
+                }
+                item {
+                    SettingRow("Passthrough: DTS-HD / DTS:X", onOff(s.passthroughCodecs.dtsHd)) {
+                        vm.update {
+                            val next = !it.passthroughCodecs.dtsHd
+                            it.copy(passthroughCodecs = it.passthroughCodecs.copy(dtsHd = next))
+                        }
+                    }
+                }
+                item {
+                    SettingRow("Passthrough: Dolby TrueHD", onOff(s.passthroughCodecs.trueHd)) {
+                        vm.update { it.copy(passthroughCodecs = it.passthroughCodecs.copy(trueHd = !it.passthroughCodecs.trueHd)) }
+                    }
+                }
+            }
+            if (s.audioOutputMode == AudioOutputMode.AUTO || s.audioOutputMode == AudioOutputMode.DECODE_PCM) {
+                item {
+                    SettingRow(
+                        "On-TV audio decoding (FFmpeg)",
+                        onOff(s.ffmpegAudioEnabled),
+                        hint = "Decodes DTS, TrueHD and FLAC on this TV instead of transcoding on the server",
+                    ) {
+                        vm.update { it.copy(ffmpegAudioEnabled = !it.ffmpegAudioEnabled) }
+                    }
+                }
+            }
+            item {
+                SettingRow("Prefer Dolby Atmos", onOff(s.preferAtmos), hint = "Picks an Atmos track over plain surround when both exist") {
+                    vm.update {
+                        val next = !it.preferAtmos
+                        it.copy(preferAtmos = next, passthroughCodecs = it.passthroughCodecs.copy(atmos = next))
+                    }
                 }
             }
             item {

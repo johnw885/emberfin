@@ -1,0 +1,118 @@
+package com.johnw.emberfin.player
+
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.johnw.emberfin.playback.AudioPlaybackMode
+import com.johnw.emberfin.playback.TrickplayFrame
+import org.jellyfin.sdk.model.UUID
+import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.MediaProtocol
+import org.jellyfin.sdk.model.api.MediaSourceInfo
+import org.jellyfin.sdk.model.api.MediaSourceType
+import org.jellyfin.sdk.model.api.MediaStream
+import org.jellyfin.sdk.model.api.MediaStreamProtocol
+import org.jellyfin.sdk.model.api.MediaStreamType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayerIntegrationTest {
+    private val itemId1 = UUID(0L, 1L)
+    private val itemId2 = UUID(0L, 2L)
+
+    private fun audioStream(index: Int, codec: String) = MediaStream(
+        type = MediaStreamType.AUDIO,
+        index = index,
+        codec = codec,
+        isOriginal = false,
+        isInterlaced = false,
+        isDefault = false,
+        isForced = false,
+        isHearingImpaired = false,
+        isExternal = false,
+        isTextSubtitleStream = false,
+        supportsExternalStream = false,
+    )
+
+    private fun source(id: String, vararg streams: MediaStream) = MediaSourceInfo(
+        id = id,
+        protocol = MediaProtocol.FILE,
+        type = MediaSourceType.DEFAULT,
+        isRemote = false,
+        readAtNativeFramerate = false,
+        ignoreDts = false,
+        ignoreIndex = false,
+        genPtsInput = false,
+        supportsTranscoding = true,
+        supportsDirectStream = true,
+        supportsDirectPlay = true,
+        isInfiniteStream = false,
+        requiresOpening = false,
+        requiresClosing = false,
+        requiresLooping = false,
+        supportsProbing = true,
+        mediaStreams = streams.toList(),
+        transcodingSubProtocol = MediaStreamProtocol.HTTP,
+        hasSegments = false,
+        useMostCompatibleTranscodingProfile = false,
+    )
+
+    @Test fun `nextUpProgress clamps out-of-range and zero-total values`() {
+        assertEquals(0f, nextUpProgress(15_000L, 10_000L), 0.0001f)
+        assertEquals(1f, nextUpProgress(-1_000L, 10_000L), 0.0001f)
+        assertEquals(1f, nextUpProgress(5_000L, 0L), 0.0001f)
+        assertEquals(0.4f, nextUpProgress(6_000L, 10_000L), 0.0001f)
+    }
+
+    @Test fun `computeTrickplayCrop handles valid, edge-clamped, and out-of-bounds frames`() {
+        assertEquals(
+            IntOffset(320, 180) to IntSize(320, 180),
+            computeTrickplayCrop(1280, 720, TrickplayFrame(0, 320, 180, 320, 180)),
+        )
+        // Clamped at bottom-right edge when bitmap is slightly smaller than nominal tile size
+        assertEquals(
+            IntOffset(300, 170) to IntSize(20, 10),
+            computeTrickplayCrop(320, 180, TrickplayFrame(0, 300, 170, 320, 180)),
+        )
+        // Out-of-bounds origin or zero dimensions return null instead of crashing drawImage
+        assertNull(computeTrickplayCrop(320, 180, TrickplayFrame(0, 320, 0, 320, 180)))
+        assertNull(computeTrickplayCrop(320, 180, TrickplayFrame(0, 0, 180, 320, 180)))
+        assertNull(computeTrickplayCrop(320, 180, TrickplayFrame(0, -1, 0, 320, 180)))
+        assertNull(computeTrickplayCrop(0, 180, TrickplayFrame(0, 0, 0, 320, 180)))
+    }
+
+    @Test fun `TrickplaySheetKey separates items and media sources`() {
+        val k1 = TrickplaySheetKey(itemId1, "src-a", 0)
+        val k2 = TrickplaySheetKey(itemId2, "src-a", 0)
+        val k3 = TrickplaySheetKey(itemId1, "src-b", 0)
+        assertNotEquals(k1, k2)
+        assertNotEquals(k1, k3)
+        assertEquals(k1, TrickplaySheetKey(itemId1, "src-a", 0))
+    }
+
+    @Test fun `audioPlaybackTag maps every AudioPlaybackMode`() {
+        assertEquals("Direct", PlayerViewModel.audioPlaybackTag(AudioPlaybackMode.DIRECT))
+        assertEquals("Decode on TV", PlayerViewModel.audioPlaybackTag(AudioPlaybackMode.DECODE_ON_TV))
+        assertEquals("Server transcode", PlayerViewModel.audioPlaybackTag(AudioPlaybackMode.SERVER_TRANSCODE))
+    }
+
+    @Test fun `hasAudioStream allows DTS and TrueHD and respects mediaSourceId`() {
+        val item = BaseItemDto(
+            id = itemId1,
+            type = BaseItemKind.MOVIE,
+            mediaSources = listOf(
+                source("src-1", audioStream(1, "dts"), audioStream(2, "ac3")),
+                source("src-2", audioStream(3, "truehd")),
+            ),
+        )
+        assertTrue(PlayerViewModel.hasAudioStream(item, 1, "src-1"))
+        assertTrue(PlayerViewModel.hasAudioStream(item, 3, "src-2"))
+        assertFalse(PlayerViewModel.hasAudioStream(item, 3, "src-1"))
+        assertTrue(PlayerViewModel.hasAudioStream(item, 3, null))
+        assertFalse(PlayerViewModel.hasAudioStream(item, 99, "src-1"))
+    }
+}

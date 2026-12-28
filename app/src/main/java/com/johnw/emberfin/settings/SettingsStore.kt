@@ -11,7 +11,9 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.johnw.emberfin.playback.AudioOutputMode
 import com.johnw.emberfin.playback.FrameRateMode
+import com.johnw.emberfin.playback.PassthroughCodecs
 import com.johnw.emberfin.playback.PlaybackSettings
 import com.johnw.emberfin.playback.SegmentAction
 import android.util.Log
@@ -28,7 +30,8 @@ import org.jellyfin.sdk.model.api.MediaSegmentType
 /**
  * Every user setting, as one profile sees it. No secrets, so DataStore `emberfin_settings` may be
  * backed up. Two kinds of field:
- * - **This TV** ([maxBitrate], [preferAtmos], [frameRateMode], [watchNext]): about the TV, the network and the
+ * - **This TV** ([maxBitrate], [preferAtmos], [audioOutputMode], [passthroughCodecs],
+ *   [ffmpegAudioEnabled], [frameRateMode], [watchNext]): about the TV, the network and the
  *   sound system, so one value for everybody, stored under the plain key.
  * - **Per profile** (the rest, see [Keys.PROFILE]): taste. Stored under `p/<profile key>/<key>`
  *   and, until a profile changes one, falling back to the plain key (the value from before
@@ -38,6 +41,9 @@ data class AppSettings(
     // This TV
     val maxBitrate: Int = PlaybackSettings.DEFAULT_MAX_BITRATE,
     val preferAtmos: Boolean = true,
+    val audioOutputMode: AudioOutputMode = AudioOutputMode.AUTO,
+    val passthroughCodecs: PassthroughCodecs = PassthroughCodecs(),
+    val ffmpegAudioEnabled: Boolean = true,
     val frameRateMode: FrameRateMode = FrameRateMode.SEAMLESS,
     /** Publish Continue Watching / Next Up to Google TV's "Continue watching" row (Google TV shows only partner apps there). */
     val watchNext: Boolean = false,
@@ -61,6 +67,9 @@ data class AppSettings(
         frameRateMode = frameRateMode,
         subtitleScale = subtitleScale,
         subtitleBackground = subtitleBackground,
+        audioOutputMode = audioOutputMode,
+        passthroughCodecs = passthroughCodecs,
+        ffmpegAudioEnabled = ffmpegAudioEnabled,
     )
 
     companion object {
@@ -72,9 +81,20 @@ data class AppSettings(
             val d = AppSettings()
             fun <T> mine(key: Preferences.Key<T>, scoped: (Preferences.Key<T>, String) -> Preferences.Key<T>): T? =
                 profile?.let { p[scoped(key, it)] } ?: p[key]
+            val preferAtmos = p[Keys.PREFER_ATMOS] ?: d.preferAtmos
             return AppSettings(
                 maxBitrate = p[Keys.MAX_BITRATE]?.takeIf { it > 0 } ?: d.maxBitrate,
-                preferAtmos = p[Keys.PREFER_ATMOS] ?: d.preferAtmos,
+                preferAtmos = preferAtmos,
+                audioOutputMode = p[Keys.AUDIO_OUTPUT_MODE]?.let { v -> AudioOutputMode.entries.firstOrNull { it.name == v } } ?: d.audioOutputMode,
+                passthroughCodecs = PassthroughCodecs(
+                    ac3 = p[Keys.PASSTHROUGH_AC3] ?: d.passthroughCodecs.ac3,
+                    eac3 = p[Keys.PASSTHROUGH_EAC3] ?: d.passthroughCodecs.eac3,
+                    atmos = p[Keys.PASSTHROUGH_ATMOS] ?: preferAtmos,
+                    dts = p[Keys.PASSTHROUGH_DTS] ?: d.passthroughCodecs.dts,
+                    dtsHd = p[Keys.PASSTHROUGH_DTS_HD] ?: d.passthroughCodecs.dtsHd,
+                    trueHd = p[Keys.PASSTHROUGH_TRUEHD] ?: d.passthroughCodecs.trueHd,
+                ),
+                ffmpegAudioEnabled = p[Keys.FFMPEG_AUDIO_ENABLED] ?: d.ffmpegAudioEnabled,
                 frameRateMode = p[Keys.FRAME_RATE]?.let { v -> FrameRateMode.entries.firstOrNull { it.name == v } } ?: d.frameRateMode,
                 watchNext = p[Keys.WATCH_NEXT] ?: d.watchNext,
                 segmentActions = SEGMENT_TYPES.associateWith { type ->
@@ -90,6 +110,13 @@ data class AppSettings(
             )
         }
 
+        /** True when [profile] (or shared preferences) explicitly customized subtitle scale or background. */
+        fun hasCustomSubtitles(p: Preferences, profile: String? = null): Boolean {
+            val hasScale = (profile != null && Keys.scopedFloat(Keys.SUBTITLE_SCALE, profile) in p) || Keys.SUBTITLE_SCALE in p
+            val hasBg = (profile != null && Keys.scopedBoolean(Keys.SUBTITLE_BACKGROUND, profile) in p) || Keys.SUBTITLE_BACKGROUND in p
+            return hasScale || hasBg
+        }
+
         /**
          * Writes [s]: the TV fields always under the plain keys, the profile fields under
          * [profile]'s keys (plain keys when null). Only values that differ from what [profile]
@@ -99,10 +126,22 @@ data class AppSettings(
         fun write(p: MutablePreferences, s: AppSettings, profile: String? = null) {
             val before = read(p, profile)
             fun <T> mine(key: Preferences.Key<T>, scoped: (Preferences.Key<T>, String) -> Preferences.Key<T>, value: T, old: T?) {
-                if (profile == null) p[key] = value else if (value != old) p[scoped(key, profile)] = value
+                if (profile == null) {
+                    if (value != old || key in p) p[key] = value
+                } else if (value != old) {
+                    p[scoped(key, profile)] = value
+                }
             }
             p[Keys.MAX_BITRATE] = s.maxBitrate
             p[Keys.PREFER_ATMOS] = s.preferAtmos
+            p[Keys.AUDIO_OUTPUT_MODE] = s.audioOutputMode.name
+            p[Keys.PASSTHROUGH_AC3] = s.passthroughCodecs.ac3
+            p[Keys.PASSTHROUGH_EAC3] = s.passthroughCodecs.eac3
+            p[Keys.PASSTHROUGH_ATMOS] = s.passthroughCodecs.atmos
+            p[Keys.PASSTHROUGH_DTS] = s.passthroughCodecs.dts
+            p[Keys.PASSTHROUGH_DTS_HD] = s.passthroughCodecs.dtsHd
+            p[Keys.PASSTHROUGH_TRUEHD] = s.passthroughCodecs.trueHd
+            p[Keys.FFMPEG_AUDIO_ENABLED] = s.ffmpegAudioEnabled
             p[Keys.FRAME_RATE] = s.frameRateMode.name
             p[Keys.WATCH_NEXT] = s.watchNext
             s.segmentActions.forEach { (type, action) -> mine(Keys.segment(type), Keys::scopedString, action.name, before.segmentActions[type]?.name) }
@@ -125,6 +164,14 @@ data class AppSettings(
         /** Same name and type as Session 2's SharedPreferences key, so the migration carries it over. */
         val MAX_BITRATE = intPreferencesKey("max_bitrate")
         val PREFER_ATMOS = booleanPreferencesKey("prefer_atmos")
+        val AUDIO_OUTPUT_MODE = stringPreferencesKey("audio_output_mode")
+        val PASSTHROUGH_AC3 = booleanPreferencesKey("passthrough_ac3")
+        val PASSTHROUGH_EAC3 = booleanPreferencesKey("passthrough_eac3")
+        val PASSTHROUGH_ATMOS = booleanPreferencesKey("passthrough_atmos")
+        val PASSTHROUGH_DTS = booleanPreferencesKey("passthrough_dts")
+        val PASSTHROUGH_DTS_HD = booleanPreferencesKey("passthrough_dts_hd")
+        val PASSTHROUGH_TRUEHD = booleanPreferencesKey("passthrough_truehd")
+        val FFMPEG_AUDIO_ENABLED = booleanPreferencesKey("ffmpeg_audio_enabled")
         val FRAME_RATE = stringPreferencesKey("frame_rate_mode")
         val WATCH_NEXT = booleanPreferencesKey("watch_next")
         val AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
@@ -135,7 +182,7 @@ data class AppSettings(
         val THEME_MUSIC = booleanPreferencesKey("theme_music")
         fun segment(type: MediaSegmentType) = stringPreferencesKey("segment_${type.name.lowercase()}")
 
-        /** The per-profile keys (the TV-wide ones are the other four). */
+        /** The per-profile keys (the TV-wide ones are stored at top level). */
         val PROFILE: List<Preferences.Key<*>> =
             listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC) + SEGMENT_TYPES.map(::segment)
 
@@ -184,6 +231,11 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     fun snapshot(profileKey: String?): AppSettings {
         val p = current.value ?: emptyPreferences().also { Log.w("SettingsStore", "Settings read before they loaded; using defaults") }
         return AppSettings.read(p, profileKey)
+    }
+
+    fun hasCustomSubtitles(profileKey: String?): Boolean {
+        val p = current.value ?: return false
+        return AppSettings.hasCustomSubtitles(p, profileKey)
     }
 
     suspend fun update(profileKey: String?, change: (AppSettings) -> AppSettings) {

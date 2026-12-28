@@ -196,7 +196,7 @@ fun BoxScope.SegmentPills(state: PlayerUiState, focused: Boolean, overlayVisible
                 if (remaining != null) {
                     Spacer(Modifier.height(10.dp))
                     Box(Modifier.fillMaxWidth().height(4.dp).background(Color(0x55FFFFFF))) {
-                        Box(Modifier.fillMaxWidth(1f - remaining.toFloat() / seg.totalMs).fillMaxHeight().background(EmberfinColors.Accent))
+                        Box(Modifier.fillMaxWidth(nextUpProgress(remaining, seg.totalMs)).fillMaxHeight().background(EmberfinColors.Accent))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -207,38 +207,48 @@ fun BoxScope.SegmentPills(state: PlayerUiState, focused: Boolean, overlayVisible
     }
 }
 
-/** Two-column audio / subtitle panel on the right. TrueHD/DTS tracks never appear (filtered by AudioTrackPolicy). */
+/** Two-column audio / subtitle panel on the right, showing each audio track's playback mode. */
 @Composable
 fun BoxScope.TrackMenu(state: PlayerUiState, subtitleOptions: List<TrackOption?>, column: Int, row: Int) {
     Row(
         Modifier
             .align(Alignment.CenterEnd)
             .fillMaxHeight()
-            .width(760.dp)
+            .width(820.dp)
             .background(Color(0xF2101418))
             .padding(horizontal = 40.dp, vertical = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(32.dp),
     ) {
-        TrackColumn("Audio", state.audioTracks.map { it.label }, state.audioTracks.indexOfFirst { it.index == state.selectedAudio }, if (column == 0) row else -1)
         TrackColumn(
-            "Subtitles",
-            subtitleOptions.map { it?.label ?: "Off" },
-            subtitleOptions.indexOfFirst { it?.index == state.selectedSubtitle },
-            if (column == 1) row else -1,
+            title = "Audio",
+            items = state.audioTracks,
+            selected = state.audioTracks.indexOfFirst { it.index == state.selectedAudio },
+            focused = if (column == 0) row else -1,
+        )
+        TrackColumn(
+            title = "Subtitles",
+            items = subtitleOptions.map { it ?: TrackOption(-1, "Off") },
+            selected = subtitleOptions.indexOfFirst { it?.index == state.selectedSubtitle },
+            focused = if (column == 1) row else -1,
         )
     }
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.TrackColumn(title: String, labels: List<String>, selected: Int, focused: Int) {
+private fun androidx.compose.foundation.layout.RowScope.TrackColumn(
+    title: String,
+    items: List<TrackOption>,
+    selected: Int,
+    focused: Int,
+) {
     val listState = rememberLazyListState()
     LaunchedEffect(focused) { if (focused >= 0) listState.animateScrollToItem((focused - 3).coerceAtLeast(0)) }
     Column(Modifier.weight(1f)) {
         Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
-        if (labels.isEmpty()) Text("None available", color = EmberfinColors.Muted, fontSize = 16.sp)
+        if (items.isEmpty()) Text("None available", color = EmberfinColors.Muted, fontSize = 16.sp)
         LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            itemsIndexed(labels) { i, label ->
+            itemsIndexed(items) { i, option ->
                 val isFocused = i == focused
                 Row(
                     Modifier
@@ -248,12 +258,31 @@ private fun androidx.compose.foundation.layout.RowScope.TrackColumn(title: Strin
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(if (i == selected) "✓ " else "   ", color = if (isFocused) Color.Black else EmberfinColors.Accent, fontSize = 16.sp)
-                    Text(label, color = if (isFocused) Color.Black else Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        option.label,
+                        color = if (isFocused) Color.Black else Color.White,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    option.tag?.let { tag ->
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            tag,
+                            color = if (isFocused) Color(0xCC000000) else EmberfinColors.Muted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+internal fun nextUpProgress(remainingMs: Long, totalMs: Long): Float =
+    if (totalMs <= 0L) 1f else (1f - remainingMs.toFloat() / totalMs).coerceIn(0f, 1f)
 
 @Composable
 fun BoxScope.LoadingBadge(initial: Boolean) {

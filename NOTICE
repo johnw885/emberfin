@@ -16,6 +16,9 @@ This product includes software developed by third parties, including:
 - kotlinx.serialization (Apache-2.0)
 - SLF4J (MIT)
 - AboutLibraries (Apache-2.0)
+- FFmpeg (release/6.0) audio decoders built as libffmpegJNI.so (LGPL-2.1-or-later,
+  see playback/ffmpeg-decoder/LICENSE.LGPLv2.1 and playback/ffmpeg-decoder/README.md for
+  reproducible build scripts; paired with the Media3 1.11.1 decoder_ffmpeg Apache-2.0 wrapper)
 
 Full licence texts for all bundled dependencies and fonts are included in the
 application (Settings -> About -> Open-source licences) and in core/ui/src/main/res/raw.

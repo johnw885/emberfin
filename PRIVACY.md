@@ -1,6 +1,6 @@
 # Emberfin privacy policy
 
-_Last updated: 24 November 2026_
+_Last updated: 28 December 2026_
 
 Emberfin is an open-source app for Android TV and Google TV that plays media from a Jellyfin server
 you run or have access to. This policy covers the Emberfin app on Google Play and the builds
@@ -42,6 +42,11 @@ removes everything.
 Emberfin uses the internet and network-state permissions to reach your server, and a wake lock to
 keep the screen on during playback. Voice search uses the system's speech recognizer; Emberfin
 itself never records audio.
+
+The `androidx.tvprovider` library also declares Android TV's `READ_EPG_DATA` and `WRITE_EPG_DATA`
+permissions for the optional "Show in Google TV's Continue watching" (Watch Next) setting. That
+setting is off by default; when enabled, Emberfin only reads and updates its own Watch Next entries
+locally on the device and never sends Watch Next data anywhere else.
 
 ## Children
 

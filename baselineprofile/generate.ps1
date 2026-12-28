@@ -1,4 +1,4 @@
-<#
+﻿<#
 Generates app/src/main/baseline-prof.txt on a real Android TV device (Android 13+, no root).
 
 It installs the `profiling` build (release without R8, so the profile uses source names), resets
@@ -18,7 +18,7 @@ param(
 )
 # adb prints progress on stderr, which PowerShell 5.1 would turn into errors under 'Stop'.
 $ErrorActionPreference = 'Continue'
-$pkg = 'com.johnw.emberfin'
+$pkg = 'io.github.johnw885.emberfin'
 $out = Join-Path $PSScriptRoot '..\app\src\main\baseline-prof.txt'
 
 function Shell([string]$cmd) { & $Adb -s $Device shell $cmd }
@@ -37,7 +37,7 @@ Shell "cmd package compile --reset $pkg" | Out-Null
 for ($r = 1; $r -le $Rounds; $r++) {
     Write-Host "Round $r"
     Shell "am force-stop $pkg"
-    Shell "am start -W -n $pkg/.MainActivity" | Out-Null
+    Shell "am start -W -n $pkg/com.johnw.emberfin.MainActivity" | Out-Null
     Start-Sleep 8                                   # Home from cache, then fresh rows; the billboard trailer starts.
     Keys (@('DPAD_DOWN') * 10) 0.5                    # Scroll every row (hero follows focus).
     Keys (@('DPAD_RIGHT') * 6) 0.4                    # Along one row.
