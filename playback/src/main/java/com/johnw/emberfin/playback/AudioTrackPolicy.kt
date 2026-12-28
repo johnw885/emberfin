@@ -59,7 +59,12 @@ class AudioTrackPolicy(
                     removeAll(FFMPEG_ONLY_CODECS)
                 }
             }
-            AudioOutputMode.OPTICAL_AC3 -> setOf("ac3", "aac", "mp3")
+            AudioOutputMode.OPTICAL_AC3 -> buildSet {
+                add("ac3")
+                add("aac")
+                add("mp3")
+                if ("eac3" in normalizedPassthrough) add("eac3")
+            }
             AudioOutputMode.DECODE_PCM -> buildSet {
                 addAll(raw)
                 if (ffmpegAvailable) {
@@ -89,6 +94,7 @@ class AudioTrackPolicy(
         return when (outputMode) {
             AudioOutputMode.OPTICAL_AC3 -> when {
                 codec == "ac3" -> AudioPlaybackMode.DIRECT
+                codec == "eac3" && "eac3" in normalizedPassthrough -> AudioPlaybackMode.DIRECT
                 codec in setOf("aac", "mp3") && channels <= 2 -> AudioPlaybackMode.DIRECT
                 else -> AudioPlaybackMode.SERVER_TRANSCODE
             }
@@ -206,13 +212,17 @@ class AudioTrackPolicy(
         ): AudioTrackPolicy {
             val effectivePassthrough = when (settings.audioOutputMode) {
                 AudioOutputMode.AUTO -> caps.passthroughCodecs
-                AudioOutputMode.OPTICAL_AC3 -> setOf("ac3")
+                AudioOutputMode.OPTICAL_AC3 -> buildSet {
+                    add("ac3")
+                    if (settings.preferAtmos && "eac3" in caps.passthroughCodecs) add("eac3")
+                }
                 AudioOutputMode.DECODE_PCM -> emptySet()
                 AudioOutputMode.MANUAL -> settings.passthroughCodecs.toCodecSet()
             }
             val effectiveAtmosPassthrough = when (settings.audioOutputMode) {
                 AudioOutputMode.AUTO -> caps.atmosPassthrough
-                AudioOutputMode.OPTICAL_AC3, AudioOutputMode.DECODE_PCM -> false
+                AudioOutputMode.OPTICAL_AC3 -> settings.preferAtmos && caps.atmosPassthrough
+                AudioOutputMode.DECODE_PCM -> false
                 AudioOutputMode.MANUAL -> settings.passthroughCodecs.allowsAtmos
             }
             return AudioTrackPolicy(

@@ -84,7 +84,7 @@ class DeviceProfileBuilder(
     }
 
     private fun directPlayAudioCodecs(): List<String> = when (outputMode) {
-        AudioOutputMode.OPTICAL_AC3 -> listOf("ac3", "aac", "mp3")
+        AudioOutputMode.OPTICAL_AC3 -> audioPolicy.directPlayCodecs(caps.passthroughCodecs)
         AudioOutputMode.AUTO -> {
             val base = caps.audioCodecs + caps.passthroughCodecs
             if (ffmpegEnabled) {

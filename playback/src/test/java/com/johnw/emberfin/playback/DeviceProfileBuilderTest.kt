@@ -48,17 +48,21 @@ class DeviceProfileBuilderTest {
         assertTrue("pcm_s16le" in audio)
     }
 
-    @Test fun `OPTICAL_AC3 restricts direct play and transcode audio to AC-3 and AAC at 6 channels`() {
-        val settings = PlaybackSettings(audioOutputMode = AudioOutputMode.OPTICAL_AC3)
-        val profile = DeviceProfileBuilder.from(streamer, settings).build(120_000_000)
-        val directAudio = profile.directPlayProfiles!!.single().audioCodec!!.split(",")
-        assertEquals(listOf("ac3", "aac", "mp3"), directAudio)
-        val t = profile.transcodingProfiles!!.single()
+    @Test fun `OPTICAL_AC3 allows E-AC-3 direct play when Atmos supported and restricts transcode audio to AC-3 and AAC at 6 channels`() {
+        val withAtmos = PlaybackSettings(audioOutputMode = AudioOutputMode.OPTICAL_AC3, preferAtmos = true)
+        val profileAtmos = DeviceProfileBuilder.from(streamer, withAtmos).build(120_000_000)
+        assertEquals(listOf("eac3", "ac3", "aac", "mp3"), profileAtmos.directPlayProfiles!!.single().audioCodec!!.split(","))
+        val t = profileAtmos.transcodingProfiles!!.single()
         assertEquals("ac3,aac", t.audioCodec)
         assertEquals("6", t.maxAudioChannels)
-        val videoAudioCond = profile.codecProfiles!!.first { it.type == CodecType.VIDEO_AUDIO }
+        val videoAudioCond = profileAtmos.codecProfiles!!.first { it.type == CodecType.VIDEO_AUDIO }
             .conditions!!.first { it.property == ProfileConditionValue.AUDIO_CHANNELS }
         assertEquals("6", videoAudioCond.value)
+
+        val strictAc3 = PlaybackSettings(audioOutputMode = AudioOutputMode.OPTICAL_AC3, preferAtmos = false)
+        val profileStrict = DeviceProfileBuilder.from(streamer, strictAc3).build(120_000_000)
+        assertEquals(listOf("ac3", "aac", "mp3"), profileStrict.directPlayProfiles!!.single().audioCodec!!.split(","))
+        assertEquals("ac3,aac", profileStrict.transcodingProfiles!!.single().audioCodec)
     }
 
     @Test fun `DECODE_PCM allows FFmpeg codecs and LPCM`() {

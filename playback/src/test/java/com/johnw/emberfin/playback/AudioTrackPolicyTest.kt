@@ -143,6 +143,17 @@ class AudioTrackPolicyTest {
             .directPlayCodecs(setOf("eac3", "ac3", "aac", "truehd", "dts"))
         assertEquals(listOf("ac3", "aac", "mp3"), optical)
 
+        val opticalWithEac3 = AudioTrackPolicy(
+            outputMode = AudioOutputMode.OPTICAL_AC3,
+            passthroughCodecs = setOf("ac3", "eac3"),
+        ).directPlayCodecs(setOf("eac3", "ac3", "aac", "truehd", "dts"))
+        assertEquals(listOf("eac3", "ac3", "aac", "mp3"), opticalWithEac3)
+        assertEquals(
+            AudioPlaybackMode.DIRECT,
+            AudioTrackPolicy(outputMode = AudioOutputMode.OPTICAL_AC3, passthroughCodecs = setOf("ac3", "eac3"))
+                .playbackMode(audio(1, "eac3", channels = 6)),
+        )
+
         val manualNoFfmpeg = AudioTrackPolicy(
             outputMode = AudioOutputMode.MANUAL,
             passthroughCodecs = setOf("ac3", "dts"),

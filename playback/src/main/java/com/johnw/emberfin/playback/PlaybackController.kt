@@ -225,7 +225,7 @@ class PlaybackController(
             }
         })
         val preferredMimes = when (audioOutputMode) {
-            AudioOutputMode.OPTICAL_AC3 -> arrayOf(MimeTypes.AUDIO_AC3, MimeTypes.AUDIO_AAC)
+            AudioOutputMode.OPTICAL_AC3 -> arrayOf(MimeTypes.AUDIO_AC3, MimeTypes.AUDIO_E_AC3_JOC, MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_AAC)
             else -> arrayOf(
                 MimeTypes.AUDIO_E_AC3_JOC,
                 MimeTypes.AUDIO_E_AC3,

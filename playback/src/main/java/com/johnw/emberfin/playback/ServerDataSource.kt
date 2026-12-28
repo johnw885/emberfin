@@ -27,7 +27,7 @@ object ServerDataSource {
         val authorized = ResolvingDataSource.Factory(upstream) { spec ->
             if (isServer(spec.uri.toString(), server)) spec.withAdditionalHeaders(mapOf("Authorization" to authorizationHeader)) else spec
         }
-        return TfdtSanitizingDataSource.Factory(authorized)
+        return HlsMasterPlaylistFilteringDataSource.Factory(TfdtSanitizingDataSource.Factory(authorized))
     }
 
     /** scheme://host:port, so http://x:8096/a and http://x:8096/b match. Null for anything that isn't http(s). */
