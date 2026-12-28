@@ -123,7 +123,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
         // Sections snap to the top when focus enters them (see NoAutoScroll in BrowseLayout).
         fun Modifier.section(index: Int): Modifier = onFocusChanged { if (it.hasFocus) scope.pivotTo(listState, index) }
         // Episodes, collection items and More Like This get the long-press menu too.
-        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = { com.johnw.emberfin.shell.openItem(nav, it) }, onChanged = vm::load, loaded = vm.loaded) {
+        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = { com.johnw.emberfin.shell.openItem(nav, it) }, onChanged = vm::load, loaded = { vm.loaded }) {
         CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 240.dp)) {
                 var index = 0
