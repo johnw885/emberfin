@@ -21,6 +21,8 @@ import com.johnw.emberfin.watchnext.WatchNext
 import kotlinx.coroutines.flow.first
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.isUnreachable
+import com.johnw.emberfin.shell.LibraryViews
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -60,6 +63,12 @@ class HomeViewModel(
     private var kids = false
     private val cacheKey get() = ScreenCacheKeys.home(session.account.key, kids)
 
+    @Volatile private var cachedMembership: Map<UUID, BaseItemDto> = emptyMap()
+    private var membershipJob: Job? = null
+    private var lastRawRows: List<RawRow> = emptyList()
+
+    private data class RawRow(val row: RowUi, val groupMinMembers: Int?)
+
     init {
         viewModelScope.launch {
             kids = sessions.lock(session.account).first().kids
@@ -68,7 +77,7 @@ class HomeViewModel(
                 if (_state.value.rows.isEmpty()) {
                     _state.value = HomeState(
                         billboard = cached.billboard,
-                        rows = cached.rows.map { RowUi(it.key, it.title, RowStyle.valueOf(it.style), it.items) },
+                        rows = cached.rows.map { RowUi(it.key, it.title, RowStyle.fromName(it.style), it.items) },
                         loading = true, fromCache = true,
                     )
                 }
@@ -81,8 +90,14 @@ class HomeViewModel(
         val started = android.os.SystemClock.elapsedRealtime()
         val wasKids = kids
         kids = sessions.lock(session.account).first().kids
-        if (kids != wasKids) _state.value = HomeState()
-        val (featured, rows) = if (kids) loadKids() else load()
+        if (kids != wasKids) {
+            lastRawRows = emptyList()
+            _state.value = HomeState()
+        }
+        val (featured, rawRows) = if (kids) loadKids() else load()
+        lastRawRows = rawRows
+        val membership = cachedMembership
+        val rows = collapseRows(rawRows, membership)
         // Google TV's "Continue watching" row follows Home's (kids Home has no Next Up row).
         watchNext.publish(session, rows.firstOrNull { it.key == KEY_RESUME }?.items.orEmpty(), rows.firstOrNull { it.key == KEY_NEXT_UP }?.items.orEmpty())
         val pick = Billboard.pick(_state.value.billboard, featured)
@@ -90,6 +105,42 @@ class HomeViewModel(
         // Before/after timing of the network work on the TV: `adb logcat -s EmberfinHome`.
         android.util.Log.d(TAG, "Home refresh ${android.os.SystemClock.elapsedRealtime() - started} ms, ${rows.size} rows${if (kids) " (kids)" else ""}")
         cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
+    }
+
+    private fun collapseRows(rawRows: List<RawRow>, membership: Map<UUID, BaseItemDto>): List<RowUi> =
+        rawRows.map { raw ->
+            val min = raw.groupMinMembers
+            if (min == null || membership.isEmpty()) raw.row
+            else raw.row.copy(items = CollectionGrouping.collapse(raw.row.items, membership, min))
+        }
+
+    /**
+     * Kicks off collection-membership loading in [viewModelScope] and waits briefly ([MEMBERSHIP_WAIT_MS]).
+     * When cached in [LibraryRepository], it returns immediately; on a cold 200-collection load,
+     * Home renders right away and re-collapses in place once membership arrives.
+     */
+    private suspend fun ensureMembership() {
+        val job = membershipJob?.takeIf { it.isActive } ?: viewModelScope.launch {
+            val loaded = optional(emptyMap()) { library.collectionMembership(session) }
+            if (loaded != cachedMembership) {
+                cachedMembership = loaded
+                val raw = lastRawRows
+                if (raw.isNotEmpty() && loaded.isNotEmpty()) {
+                    val grouped = collapseRows(raw, loaded)
+                    _state.update { st ->
+                        if (st.loading || st.rows.isEmpty()) st else st.copy(rows = grouped)
+                    }
+                    cache.save(
+                        cacheKey,
+                        _state.value.billboard,
+                        grouped.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) },
+                    )
+                }
+            }
+        }.also { membershipJob = it }
+        if (cachedMembership.isEmpty()) {
+            withTimeoutOrNull(MEMBERSHIP_WAIT_MS) { job.join() }
+        }
     }
 
     override fun onError(e: Exception) {
@@ -109,12 +160,13 @@ class HomeViewModel(
         }
     }
 
-    private suspend fun load(): Pair<List<BaseItemDto>, List<RowUi>> = coroutineScope {
+    private suspend fun load(): Pair<List<BaseItemDto>, List<RawRow>> = coroutineScope {
         val s = session
+        // Start membership off-scope so cold 200-collection fetching never blocks initial Home render.
+        val membershipWait = async { ensureMembership() }
         // Rows that don't need the library list start first, so they don't wait for that round trip.
         val featured = async { optional(emptyList()) { library.featured(s, listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)) } }
-        val sets = async { optional(emptyMap()) { library.collectionMembership(s) } }
-        val seasonal = async { seasonRows(kids = false) { sets.await() } }
+        val seasonal = async { seasonRows(kids = false) }
         val resume = async { row(KEY_RESUME, "Continue Watching", RowStyle.Landscape) { library.resume(s) } }
         val nextUp = async { row(KEY_NEXT_UP, "Next Up", RowStyle.Landscape) { library.nextUp(s) } }
         val myList = async { row(KEY_MY_LIST, "My List", RowStyle.Poster) { library.favorites(s) } }
@@ -134,30 +186,33 @@ class HomeViewModel(
         val collections = async { row(KEY_COLLECTIONS, "Collections", RowStyle.Poster) { library.collections(s) } }
         val playlists = async { row(KEY_PLAYLISTS, "Your Playlists", RowStyle.Poster) { library.playlists(s) } }
         val latest = library.views(s)
-            .filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) || LibraryRepository.isHomeVideos(it) }
+            .filter {
+                LibraryRepository.isMovies(it) ||
+                    LibraryRepository.isShows(it) ||
+                    LibraryRepository.isHomeVideos(it) ||
+                    LibraryViews.isMixed(it) ||
+                    LibraryViews.isMusicVideos(it)
+            }
             .map { v ->
                 async {
-                    val style = if (LibraryRepository.isHomeVideos(v)) RowStyle.Landscape else RowStyle.Poster
+                    val style = if (LibraryRepository.isHomeVideos(v) || LibraryViews.isMusicVideos(v)) RowStyle.Landscape else RowStyle.Poster
                     row("latest/${v.id}", "New in ${v.name}", style) { library.latest(s, v.id) }
                 }
             }
-        // Discovery rows show a collection as one tile; Continue Watching, Next Up and My List
-        // stay per title (they're about one specific film).
-        val membership = sets.await()
-        fun RowUi.grouped() = copy(items = CollectionGrouping.collapse(items, membership))
-        val latestRows = latest.awaitAll().filterNotNull().map { it.grouped() }
-        val recRows = recs.await().map { it.grouped() }
+        membershipWait.await()
+        val latestRows = latest.awaitAll().filterNotNull().map { RawRow(it, 1) }
+        val recRows = recs.await().map { RawRow(it, 1) }
         // Netflix-style mix: personal rows between the "New in…" rows rather than all at the end.
         val rows = buildList {
-            addAll(listOfNotNull(resume.await(), nextUp.await(), myList.await()))
+            listOfNotNull(resume.await(), nextUp.await(), myList.await()).forEach { add(RawRow(it, null)) }
             addAll(seasonal.await())
             recRows.firstOrNull()?.let(::add)
             latestRows.firstOrNull()?.let(::add)
-            seriesLike.await()?.grouped()?.let(::add)
+            seriesLike.await()?.let { add(RawRow(it, 1)) }
             addAll(latestRows.drop(1))
             addAll(recRows.drop(1))
-            addAll(listOfNotNull(collections.await(), playlists.await()))
-            addAll(genres.await().map { it.grouped() })
+            listOfNotNull(collections.await(), playlists.await()).forEach { add(RawRow(it, null)) }
+            genres.await().forEach { add(RawRow(it, 1)) }
         }
         featured.await() to rows
     }
@@ -166,16 +221,23 @@ class HomeViewModel(
      * Kids mode: a simpler Home with no home videos and no recommendations, and only family
      * genres. The server's parental rating limit for the user is what actually filters titles.
      */
-    private suspend fun loadKids(): Pair<List<BaseItemDto>, List<RowUi>> = coroutineScope {
+    private suspend fun loadKids(): Pair<List<BaseItemDto>, List<RawRow>> = coroutineScope {
         val s = session
+        val membershipWait = async { ensureMembership() }
         val featured = async { optional(emptyList()) { library.featured(s, listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)) } }
         val resume = async { row(KEY_RESUME, "Continue Watching", RowStyle.Landscape) { library.resume(s) } }
         val myList = async { row(KEY_MY_LIST, "My List", RowStyle.Poster) { library.favorites(s) } }
         val genres = async { genreRows { name -> KidsGenres.any { name.contains(it, ignoreCase = true) } } }
-        val seasonal = async { seasonRows(kids = true) { optional(emptyMap()) { library.collectionMembership(s) } } }
-        val views = library.views(s).filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) }
+        val seasonal = async { seasonRows(kids = true) }
+        val views = library.views(s).filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) || LibraryViews.isMixed(it) }
         val latest = views.map { v -> async { row("latest/${v.id}", "New in ${v.name}", RowStyle.Poster) { library.latest(s, v.id) } } }
-        val rows = listOfNotNull(resume.await(), myList.await()) + seasonal.await() + latest.awaitAll().filterNotNull() + genres.await()
+        membershipWait.await()
+        val rows = buildList {
+            listOfNotNull(resume.await(), myList.await()).forEach { add(RawRow(it, null)) }
+            addAll(seasonal.await())
+            latest.awaitAll().filterNotNull().forEach { add(RawRow(it, null)) }
+            genres.await().forEach { add(RawRow(it, null)) }
+        }
         featured.await() to rows
     }
 
@@ -197,15 +259,14 @@ class HomeViewModel(
      * The seasonal rows on today's date (the TV's local date): "Christmas Movies" from November 15
      * through January 1, "Halloween Movies" in October (not on kids profiles). See [Seasons].
      */
-    private suspend fun seasonRows(kids: Boolean, membership: suspend () -> Map<UUID, BaseItemDto>): List<RowUi> = coroutineScope {
-        Seasons.active(today(), kids).map { season -> async { seasonRow(season, membership) } }.awaitAll().filterNotNull()
+    private suspend fun seasonRows(kids: Boolean): List<RawRow> = coroutineScope {
+        Seasons.active(today(), kids).map { season -> async { seasonRow(season) } }.awaitAll().filterNotNull()
     }
 
-    private suspend fun seasonRow(season: Season, membership: suspend () -> Map<UUID, BaseItemDto>): RowUi? =
+    private suspend fun seasonRow(season: Season): RawRow? =
         row(season.key, season.title, RowStyle.Poster) {
-            val titles = library.daily(session, dailyKey(season.key), today().toEpochDay()) { library.seasonal(session, season) }
-            CollectionGrouping.collapse(titles, membership(), season.minCollectionMembers)
-        }
+            library.daily(session, dailyKey(season.key), today().toEpochDay()) { library.seasonal(session, season) }
+        }?.let { RawRow(it, season.minCollectionMembers) }
 
     /**
      * Rows kept in the day's order (genre and seasonal rows; see [LibraryRepository.daily]), and
@@ -227,6 +288,7 @@ class HomeViewModel(
 
     companion object {
         private const val TAG = "EmberfinHome"
+        private const val MEMBERSHIP_WAIT_MS = 150L
         const val KEY_RESUME = "resume"
         const val KEY_NEXT_UP = "nextup"
         const val KEY_MY_LIST = "mylist"

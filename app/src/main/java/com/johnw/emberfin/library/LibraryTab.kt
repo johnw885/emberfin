@@ -33,6 +33,7 @@ import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.LibrarySort
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.shell.LibraryViews
 import com.johnw.emberfin.shell.Tab
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
@@ -107,7 +108,7 @@ class LibraryTabViewModel(
                 seedDaily(c)
                 _state.update {
                     if (it.rows.isNotEmpty()) it
-                    else it.copy(billboard = c.billboard, rows = c.rows.map { r -> RowUi(r.key, r.title, RowStyle.valueOf(r.style), r.items) })
+                    else it.copy(billboard = c.billboard, rows = c.rows.map { r -> RowUi(r.key, r.title, RowStyle.fromName(r.style), r.items) })
                 }
             }
             refresh()
@@ -117,7 +118,10 @@ class LibraryTabViewModel(
     fun refresh() = launchRefresh {
         // Every library of this kind: one "New in" row
         // each; the billboard, genres and the "All" grid span them all.
-        val views = library.views(session).filter { if (tab == Tab.Shows) LibraryRepository.isShows(it) else LibraryRepository.isMovies(it) }
+        val views = library.views(session).filter {
+            if (tab == Tab.Shows) LibraryRepository.isShows(it) || LibraryViews.isMixed(it)
+            else LibraryRepository.isMovies(it) || LibraryViews.isMixed(it)
+        }
         val libraries = views.map { Library(it.id, it.name.orEmpty()) }
         val parent = views.singleOrNull()?.id
         coroutineScope {
@@ -144,19 +148,28 @@ class LibraryTabViewModel(
             val rows = (latest.awaitAll().filterNotNull() + genreRows.awaitAll().filterNotNull())
                 .map { it.copy(items = CollectionGrouping.collapse(it.items, membership)) }
             val pick = Billboard.pick(_state.value.billboard, featured.await())
+            var resolvedQuery: LibraryQuery? = null
+            var preservedCount = 0
             _state.update {
                 val old = it.grid.query
                 // Keep the viewer's sort and filters; a library choice that no longer exists falls back to all.
                 val q = old?.copy(parentId = old.parentId.takeIf { id -> id != null && libraries.size > 1 && libraries.any { l -> l.id == id } } ?: parent)
                     ?: LibraryQuery(parentId = parent, kinds = kinds)
+                resolvedQuery = q
+                preservedCount = it.grid.items.size
                 it.copy(
                     billboard = pick.show, rows = rows, loading = false, error = null,
                     grid = it.grid.copy(query = q, genres = genreList, libraries = libraries),
                 )
             }
             cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
+            val q = resolvedQuery
+            if (q != null && preservedCount > 0) {
+                refreshPreservingGrid(q, preservedCount)
+            } else {
+                reloadGrid()
+            }
         }
-        reloadGrid()
     }
 
     /** Genre rows keep the day's order (see [LibraryRepository.daily]); the tab is in the key, as Shows and Movies ask for different kinds. */
@@ -202,6 +215,26 @@ class LibraryTabViewModel(
         loadMore()
     }
 
+    /** Refreshes the already-loaded grid pages in place without wiping scroll position or focus. */
+    private fun refreshPreservingGrid(q: LibraryQuery, loadedCount: Int) {
+        pageJob?.cancel()
+        val pageCount = ((loadedCount - 1) / PAGE + 1).coerceAtLeast(1)
+        _state.update { it.copy(grid = it.grid.copy(loading = true)) }
+        pageJob = launchSafely {
+            val pages = coroutineScope {
+                (0 until pageCount).map { pageIndex ->
+                    async { library.page(session, q, start = pageIndex * PAGE, limit = PAGE) }
+                }.awaitAll()
+            }
+            val merged = pages.flatMap { it.items }.distinctBy { it.id }
+            val total = pages.firstOrNull()?.total ?: merged.size
+            _state.update { st ->
+                if (st.grid.query != q) st
+                else st.copy(grid = st.grid.copy(items = merged, total = total, loading = false))
+            }
+        }
+    }
+
     /** Next page of the "All" grid (no-op while one is loading or when everything is in). */
     fun loadMore() {
         val g = _state.value.grid
@@ -212,7 +245,7 @@ class LibraryTabViewModel(
             val page = library.page(session, q, start = g.items.size, limit = PAGE)
             _state.update { st ->
                 if (st.grid.query != q) st
-                else st.copy(grid = st.grid.copy(items = st.grid.items + page.items, total = page.total, loading = false))
+                else st.copy(grid = st.grid.copy(items = (st.grid.items + page.items).distinctBy { it.id }, total = page.total, loading = false))
             }
         }
     }

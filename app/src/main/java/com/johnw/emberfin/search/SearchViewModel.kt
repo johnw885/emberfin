@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -65,6 +66,7 @@ data class SearchState(
 @OptIn(FlowPreview::class)
 class SearchViewModel(private val library: LibraryRepository, val session: ActiveSession) : ViewModel() {
     private val query = MutableStateFlow("")
+    private val retryTick = MutableStateFlow(0)
     private val _state = MutableStateFlow(SearchState())
     val state: StateFlow<SearchState> = _state.asStateFlow()
 
@@ -73,9 +75,11 @@ class SearchViewModel(private val library: LibraryRepository, val session: Activ
 
     init {
         viewModelScope.launch {
-            query.map { SearchKeyboard.term(it) }
+            val debouncedTerms = query.map { SearchKeyboard.term(it) }
                 .distinctUntilChanged()
                 .debounce { if (it == null) 0L else DEBOUNCE_MS }
+            // Combining with retryTick guarantees collectLatest cancels any in-flight retry() or query load.
+            combine(debouncedTerms, retryTick) { term, _ -> term }
                 .collectLatest { term -> load(term) }
         }
     }
@@ -88,7 +92,9 @@ class SearchViewModel(private val library: LibraryRepository, val session: Activ
         _state.update { it.copy(query = q) }
     }
 
-    fun retry() = viewModelScope.launch { load(SearchKeyboard.term(query.value)) }
+    fun retry() {
+        retryTick.update { it + 1 }
+    }
 
     private suspend fun load(term: String?) {
         _state.update { it.copy(loading = true, error = null) }

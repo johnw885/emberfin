@@ -52,6 +52,7 @@ fun ItemMenuHost(
     session: ActiveSession,
     onOpen: (BaseItemDto) -> Unit,
     onChanged: () -> Unit,
+    loaded: UserDataVersion.Loaded? = null,
     content: @Composable () -> Unit,
 ) {
     val library: LibraryRepository = koinInject()
@@ -64,8 +65,14 @@ fun ItemMenuHost(
         scope.launch {
             try {
                 block()
-                versions.bump()
-                onChanged()
+                if (loaded != null) {
+                    versions.bumpFrom(loaded)
+                    EchoSuppressor.recordLocal(versions.version.value)
+                    onChanged()
+                } else {
+                    versions.bump()
+                    EchoSuppressor.recordLocal(versions.version.value)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

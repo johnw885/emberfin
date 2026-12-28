@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -14,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -62,6 +62,8 @@ object ThemeFade {
 class ThemeMusic(private val context: Context, private val sessions: SessionManager, private val scope: CoroutineScope) {
     private var player: ExoPlayer? = null
     private var job: Job? = null
+    private var fadeOutJob: Job? = null
+    private var fadingPlayer: ExoPlayer? = null
     private var playing: UUID? = null
 
     /** Starts [itemId]'s theme song (fading in), unless it's already the one playing. Main thread. */
@@ -89,10 +91,37 @@ class ThemeMusic(private val context: Context, private val sessions: SessionMana
         playing = null
         val p = player ?: return
         player = null
-        scope.launch(Dispatchers.Main) {
-            fade(p, p.volume, 0f, ThemeFade.OUT_MS)
-            p.release()
+        releaseFading()
+        fadingPlayer = p
+        fadeOutJob = scope.launch(Dispatchers.Main) {
+            try {
+                fade(p, p.volume, 0f, ThemeFade.OUT_MS)
+            } finally {
+                if (fadingPlayer === p) {
+                    fadingPlayer = null
+                    p.release()
+                }
+            }
         }
+    }
+
+    /** Immediately stops and releases the theme player so audio focus is freed before playback starts. Main thread. */
+    fun stopNow() {
+        job?.cancel()
+        job = null
+        playing = null
+        releaseFading()
+        val p = player ?: return
+        player = null
+        p.release()
+    }
+
+    private fun releaseFading() {
+        val fp = fadingPlayer
+        fadingPlayer = null
+        fadeOutJob?.cancel()
+        fadeOutJob = null
+        fp?.release()
     }
 
     private suspend fun fade(p: ExoPlayer, from: Float, to: Float, durationMs: Long) {
@@ -145,14 +174,17 @@ class ThemeMusic(private val context: Context, private val sessions: SessionMana
 fun ThemeMusicEffect(title: BaseItemDto?, session: ActiveSession) {
     val music: ThemeMusic = koinInject()
     val store: SettingsStore = koinInject()
-    val enabled by remember(session) { store.settings(session.account.key) }.collectAsState(initial = null)
+    val settingsFlow = remember(session.account.key) { store.settings(session.account.key) }
+    val enabled by settingsFlow.collectAsStateWithLifecycle(
+        initialValue = remember(session.account.key) { store.snapshot(session.account.key) },
+    )
     val itemId = title?.takeIf { it.type == BaseItemKind.MOVIE || it.type == BaseItemKind.SERIES }?.id
     var played by rememberSaveable(itemId) { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(itemId, enabled?.themeMusic, lifecycle) {
+    DisposableEffect(itemId, enabled.themeMusic, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> if (itemId != null && enabled?.themeMusic == true && !played) {
+                Lifecycle.Event.ON_START -> if (itemId != null && enabled.themeMusic && !played) {
                     played = true
                     music.start(itemId)
                 }

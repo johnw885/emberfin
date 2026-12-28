@@ -3,7 +3,7 @@
 <searchable xmlns:android="http://schemas.android.com/apk/res/android"
     android:label="@string/app_name"
     android:hint="@string/search_hint"
-    android:searchSuggestAuthority="com.johnw.emberfin.search"
+    android:searchSuggestAuthority="io.github.johnw885.emberfin.search"
     android:searchSuggestIntentAction="android.intent.action.VIEW"
     android:searchSuggestIntentData="emberfin://item"
     android:searchSuggestSelection=" ?"

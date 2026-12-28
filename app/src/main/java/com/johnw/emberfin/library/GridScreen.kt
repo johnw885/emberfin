@@ -33,6 +33,7 @@ import com.johnw.emberfin.ui.PosterTile
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinType
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.shell.LibraryViews
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -41,8 +42,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
 
-enum class GridKind(val title: String) { MyList("My List"), HomeVideos("Home Videos") }
+enum class GridKind(val title: String) { MyList("My List"), HomeVideos("Home Videos"), MusicVideos("Music Videos") }
 
 data class SimpleGridState(val items: List<BaseItemDto> = emptyList(), val loading: Boolean = true, val error: String? = null)
 
@@ -73,6 +75,18 @@ class GridViewModel(
                     }
                 }.awaitAll().let(::newestFirst)
             }
+            GridKind.MusicVideos -> coroutineScope {
+                val kinds = listOf(BaseItemKind.MUSIC_VIDEO, BaseItemKind.VIDEO)
+                library.views(session).filter(LibraryViews::isMusicVideos).map { view ->
+                    async {
+                        library.page(
+                            session,
+                            LibraryQuery(parentId = view.id, kinds = kinds, sort = LibrarySort.Released),
+                            start = 0, limit = 500,
+                        ).items
+                    }
+                }.awaitAll().let(::newestFirst)
+            }
         }
         _state.value = SimpleGridState(items, loading = false)
     }
@@ -89,19 +103,23 @@ internal fun newestFirst(libraries: List<List<BaseItemDto>>): List<BaseItemDto> 
 @Composable
 fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseItemDto) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val landscape = vm.kind == GridKind.HomeVideos
+    val landscape = vm.kind == GridKind.HomeVideos || vm.kind == GridKind.MusicVideos
     val restore = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
     val autoFocus = LocalAutoFocus.current
     LaunchedEffect(state.items.isNotEmpty()) {
         if (state.items.isNotEmpty() && autoFocus()) runCatching { restore.requestFocus() }
     }
-    Column(Modifier.fillMaxSize().padding(top = 74.dp)) {
+    Column(Modifier.fillMaxSize().padding(top = 86.dp)) {
         Text(vm.kind.title, style = EmberfinType.headline, color = Emberfin.colors.onBackground, modifier = Modifier.padding(start = Dimens.ScreenPadding))
         when {
             state.error != null -> Message(state.error!!)
             !state.loading && state.items.isEmpty() -> Message(
-                if (vm.kind == GridKind.MyList) "Nothing in My List yet. Add titles with the + My List button." else "No home videos yet.",
+                when (vm.kind) {
+                    GridKind.MyList -> "Nothing in My List yet. Add titles with the + My List button."
+                    GridKind.HomeVideos -> "No home videos yet."
+                    GridKind.MusicVideos -> "No music videos yet."
+                },
             )
         }
         LazyVerticalGrid(
