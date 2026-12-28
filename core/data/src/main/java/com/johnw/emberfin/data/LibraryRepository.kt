@@ -246,9 +246,61 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         s.api.libraryApi.getLocalTrailers(itemId = itemId, userId = s.userId).content
     }
 
-    /** A direct-play URL for a local trailer (H.264/AAC mp4s from Session S play as they are). */
-    fun trailerStreamUrl(s: ActiveSession, trailerId: UUID): String =
-        s.api.videoApi.getVideoStreamUrl(itemId = trailerId, static = true)
+    /**
+     * Stream URL for a local trailer. When [static] is true and the container can direct-play,
+     * passes `container` so non-MP4 trailers (MKV, WebM, MOV…) stream directly; when [static] is
+     * false or the container isn't direct-playable, requests a transcoded H.264/AAC MP4 fallback.
+     */
+    fun trailerStreamUrl(
+        s: ActiveSession,
+        trailerId: UUID,
+        container: String? = null,
+        static: Boolean = true,
+    ): String {
+        val rawContainer = container?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        return if (static && canDirectPlayTrailerContainer(rawContainer)) {
+            s.api.videoApi.getVideoStreamUrl(
+                itemId = trailerId,
+                container = rawContainer,
+                static = true,
+            )
+        } else {
+            s.api.videoApi.getVideoStreamUrl(
+                itemId = trailerId,
+                container = "mp4",
+                static = false,
+                videoCodec = "h264",
+                audioCodec = "aac",
+            )
+        }
+    }
+
+    fun trailerStreamUrl(
+        s: ActiveSession,
+        trailer: BaseItemDto,
+        static: Boolean = true,
+    ): String {
+        val source = trailer.mediaSources?.firstOrNull()
+        val rawContainer = (trailer.container ?: source?.container)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        return if (static && canDirectPlayTrailerContainer(rawContainer)) {
+            s.api.videoApi.getVideoStreamUrl(
+                itemId = trailer.id,
+                container = rawContainer,
+                static = true,
+                mediaSourceId = source?.id,
+                tag = source?.eTag,
+            )
+        } else {
+            s.api.videoApi.getVideoStreamUrl(
+                itemId = trailer.id,
+                container = "mp4",
+                static = false,
+                mediaSourceId = source?.id,
+                videoCodec = "h264",
+                audioCodec = "aac",
+            )
+        }
+    }
 
     /**
      * The server's movie recommendations ("Because you watched X", "Starring X"…), one category
@@ -406,7 +458,7 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
                 userId = s.userId, parentId = parentId, includeItemTypes = kinds, recursive = true,
                 filters = filters, genreIds = genreIds, personIds = personIds, imageTypes = imageTypesFilter,
                 tags = tags, genres = genres, collapseBoxSetItems = collapseBoxSets,
-                sortBy = sortBy, sortOrder = sortBy?.let { List(it.size) { order } },
+                sortBy = sortBy, sortOrder = sortOrders(sortBy, order),
                 startIndex = start, limit = limit, fields = listFields, enableUserData = true,
                 enableImageTypes = imageTypes, imageTypeLimit = 1, enableTotalRecordCount = total,
             ),
@@ -428,6 +480,7 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         val items = api.showApi.getEpisodes(
             seriesId = seriesId,
             userId = userId,
+            seasonId = if (isStandaloneSpecial(episode)) episode.seasonId else null,
             startItemId = episode.id,
             limit = 2,
             enableUserData = true,
@@ -435,7 +488,7 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
             enableImageTypes = imageTypes,
             imageTypeLimit = 1,
         ).content.items
-        items.dropWhile { it.id == episode.id }.firstOrNull()
+        pickNextEpisode(items, episode)
     }
 
     private suspend fun ApiClient.userLibraryItem(userId: UUID, itemId: UUID): BaseItemDto =
@@ -467,5 +520,38 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         fun isMovies(view: BaseItemDto) = view.collectionType == CollectionType.MOVIES
         fun isShows(view: BaseItemDto) = view.collectionType == CollectionType.TVSHOWS
         fun isHomeVideos(view: BaseItemDto) = view.collectionType == CollectionType.HOMEVIDEOS
+        fun isMusicVideos(view: BaseItemDto) = view.collectionType == CollectionType.MUSICVIDEOS
+        fun isMixed(view: BaseItemDto) =
+            view.collectionType == null || view.collectionType == CollectionType.UNKNOWN
+
+        internal fun sortOrders(sortBy: List<ItemSortBy>?, order: SortOrder): List<SortOrder>? =
+            sortBy?.mapIndexed { index, by ->
+                if (index > 0 && by == ItemSortBy.SORT_NAME) SortOrder.ASCENDING else order
+            }
+
+        internal val DirectPlayTrailerContainers =
+            setOf("mp4", "m4v", "mkv", "matroska", "webm", "mov", "ts", "mpegts", "m2ts", "3gp")
+
+        internal fun canDirectPlayTrailerContainer(container: String?): Boolean {
+            val raw = container?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return true
+            return raw.split(',').any { it.trim() in DirectPlayTrailerContainers }
+        }
+
+        internal fun isSpecial(episode: BaseItemDto): Boolean = episode.parentIndexNumber == 0
+
+        internal fun isStandaloneSpecial(episode: BaseItemDto): Boolean =
+            isSpecial(episode) &&
+                episode.airsBeforeSeasonNumber == null &&
+                episode.airsBeforeEpisodeNumber == null &&
+                episode.airsAfterSeasonNumber == null
+
+        internal fun pickNextEpisode(items: List<BaseItemDto>, episode: BaseItemDto): BaseItemDto? {
+            if (episode.type != BaseItemKind.EPISODE) return null
+            val idx = items.indexOfFirst { it.id == episode.id }
+            if (idx < 0) return null
+            val next = items.getOrNull(idx + 1) ?: return null
+            if (isStandaloneSpecial(episode) && !isSpecial(next)) return null
+            return next
+        }
     }
 }

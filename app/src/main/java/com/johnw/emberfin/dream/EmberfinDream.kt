@@ -28,6 +28,7 @@ import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.SessionManager
+import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.ui.EmberfinColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +45,7 @@ import androidx.compose.ui.graphics.toArgb
  * The screensaver: library backdrops with a slow drift, crossfading every [SLIDE_MS], with the
  * title's clear logo (or its name) bottom-left. Plain Android views rather than Compose: a dream
  * has no lifecycle owner, and this is all it needs. On Google TV it only runs once it's chosen
- * with `adb shell settings put secure screensaver_components com.johnw.emberfin/.dream.EmberfinDream`.
+ * with `adb shell settings put secure screensaver_components io.github.johnw885.emberfin/com.johnw.emberfin.dream.EmberfinDream`.
  */
 class EmberfinDream : DreamService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -98,6 +99,13 @@ class EmberfinDream : DreamService() {
     override fun onDreamingStopped() {
         super.onDreamingStopped()
         scope.coroutineContext.cancelChildren()
+        for (i in drift.indices) {
+            drift[i]?.cancel()
+            drift[i] = null
+        }
+        if (::layers.isInitialized) layers.forEach { it.animate().withEndAction(null).cancel() }
+        if (::logo.isInitialized) logo.animate().withEndAction(null).cancel()
+        if (::name.isInitialized) name.animate().withEndAction(null).cancel()
     }
 
     override fun onDetachedFromWindow() {
@@ -116,7 +124,7 @@ class EmberfinDream : DreamService() {
         var items = emptyList<BaseItemDto>()
         while (true) {
             if (items.isEmpty()) {
-                items = runCatching { library.screensaver(session) }.getOrDefault(emptyList())
+                items = runCatchingCancellable { library.screensaver(session) }.getOrDefault(emptyList())
                 if (items.isEmpty()) {
                     showText(session.account.serverName)
                     delay(60_000)
@@ -189,7 +197,7 @@ class EmberfinDream : DreamService() {
     private suspend fun load(url: String): Bitmap? {
         val loader = SingletonImageLoader.get(this)
         val request = ImageRequest.Builder(this).data(url).allowHardware(false).build()
-        return runCatching { loader.execute(request).image?.toBitmap() }.getOrNull()
+        return runCatchingCancellable { loader.execute(request).image?.toBitmap() }.getOrNull()
     }
 
     private fun shade(): Bitmap {

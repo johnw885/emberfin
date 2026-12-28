@@ -2,8 +2,9 @@ package com.johnw.emberfin.watchnext
 
 import android.annotation.SuppressLint
 import android.content.Context
-import androidx.core.net.toUri
 import android.util.Log
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
 import com.johnw.emberfin.data.ActiveSession
@@ -48,6 +49,7 @@ class WatchNext(
     private val scope: CoroutineScope,
 ) {
     private val lock = Mutex()
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
 
     private val enabled: Boolean get() = settings.snapshot(null).watchNext
 
@@ -55,10 +57,13 @@ class WatchNext(
         scope.launch { sessions.current.collect { if (it == null && enabled) publishSafely(emptyList()) } }
         scope.launch { versions.version.drop(1).debounce(REFRESH_DELAY_MS).collect { if (enabled) refresh() } }
         scope.launch {
+            var previousOn: Boolean? = null
             settings.settings(null).map { it.watchNext }.distinctUntilChanged().collect { on ->
+                val wasOn = previousOn
+                previousOn = on
                 if (on) {
                     refresh()
-                } else {
+                } else if (shouldClearOnDisabled(wasOn, prefs.getBoolean(KEY_PUBLISHED, false))) {
                     Log.i(TAG, "Watch Next is off: clearing")
                     publishSafely(emptyList())
                 }
@@ -108,9 +113,15 @@ class WatchNext(
             }
         } ?: emptyList()
         val diff = WatchNextPlanner.diff(published, entries)
+        if (entries.isNotEmpty() && !prefs.getBoolean(KEY_PUBLISHED, false)) {
+            prefs.edit { putBoolean(KEY_PUBLISHED, true) }
+        }
         diff.deletes.forEach { resolver.delete(TvContractCompat.buildWatchNextProgramUri(it), null, null) }
         diff.updates.forEach { (id, e) -> resolver.update(TvContractCompat.buildWatchNextProgramUri(id), program(e).toContentValues(), null, null) }
         diff.inserts.forEach { resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, program(it).toContentValues()) }
+        if (entries.isEmpty()) {
+            prefs.edit { putBoolean(KEY_PUBLISHED, false) }
+        }
         Log.i(TAG, "Watch Next: ${entries.size} tiles (+${diff.inserts.size} ~${diff.updates.size} -${diff.deletes.size})")
     }
 
@@ -131,14 +142,22 @@ class WatchNext(
         e.episodeTitle?.let { b.setEpisodeTitle(it) }
         e.season?.let { b.setSeasonNumber(it) }
         e.episode?.let { b.setEpisodeNumber(it) }
-        e.durationMs?.let { b.setDurationMillis(it.toInt()) }
-        e.positionMs?.let { b.setLastPlaybackPositionMillis(it.toInt()) }
+        e.durationMs?.let { b.setDurationMillis(clampMillis(it)) }
+        e.positionMs?.let { b.setLastPlaybackPositionMillis(clampMillis(it)) }
         return b.build()
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "WatchNext"
+        const val PREFS_FILE = "emberfin_watch_next"
+        const val KEY_PUBLISHED = "published"
         /** After the stop report: wait for the server to settle (and batch bursts of changes). */
         const val REFRESH_DELAY_MS = 2_000L
+
+        fun shouldClearOnDisabled(wasEnabled: Boolean?, hasPublished: Boolean): Boolean =
+            wasEnabled == true || hasPublished
+
+        fun clampMillis(ms: Long): Int =
+            ms.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 }
