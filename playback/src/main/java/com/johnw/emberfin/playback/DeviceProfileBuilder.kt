@@ -17,27 +17,30 @@ import org.jellyfin.sdk.model.api.TranscodingProfile
 import org.jellyfin.sdk.model.api.VideoRangeType
 
 /**
- * Turns [DeviceCapabilities] into the Jellyfin `DeviceProfile` sent with every PlaybackInfo request.
+ * Turns [DeviceCapabilities] and audio preferences into the Jellyfin `DeviceProfile` sent with
+ * every PlaybackInfo request.
  *
- * - Direct play only lists codecs the device decodes; audio never lists TrueHD/MLP/DTS.
+ * - Direct play lists video codecs the device decodes in hardware, plus audio codecs playable via
+ *   native passthrough/MediaCodec or the bundled LGPL FFmpeg decoder (per [outputMode]).
  * - Video range types: Dolby Vision profile 7 (with an enhancement layer) is declared on HDR10
  *   displays and direct-played: the player decodes only its HDR10 base layer with the plain HEVC
- *   decoder (see PlaybackController). The server can't strip the layer by remuxing; it would
- *   software-transcode 4K instead. Invalid DV is never declared, so the server remuxes it to HDR10.
- * - Transcodes are HLS with MPEG-TS segments, HEVC/H.264 video and E-AC-3/AC-3/AAC audio. Not fMP4:
- *   when the server re-encodes audio (DTS/TrueHD -> AC-3), ffmpeg's encoder delay gives the first
- *   audio fragment a negative `tfdt` (-256), which Media3 rejects ("Top bit not zero", shown as
- *   ERROR_CODE_IO_UNSPECIFIED). TS timestamps are offset and wrap, so they're never negative.
+ *   decoder (see PlaybackController). Invalid DV is never declared, so the server remuxes it to HDR10.
+ * - Transcodes default to HLS with fMP4 (`mp4`) segments (sanitized against negative `tfdt` via
+ *   [TfdtSanitizer] in [ServerDataSource]), with automatic fallback to MPEG-TS (`ts`).
  */
 class DeviceProfileBuilder(
     private val caps: DeviceCapabilities,
     private val audioPolicy: AudioTrackPolicy = AudioTrackPolicy(),
+    private val outputMode: AudioOutputMode = AudioOutputMode.AUTO,
+    private val passthroughCodecs: PassthroughCodecs = PassthroughCodecs(),
+    private val ffmpegEnabled: Boolean = true,
 ) {
-    fun build(maxBitrate: Int): DeviceProfile {
+    fun build(maxBitrate: Int, hlsContainer: String = DEFAULT_HLS_CONTAINER): DeviceProfile {
         val videoCodecs = VIDEO_ORDER.filter { c -> caps.videoDecoders.any { it.codec == c } }
-        val audioCodecs = audioPolicy.directPlayCodecs(caps.audioCodecs)
+        val audioCodecs = directPlayAudioCodecs()
         val transcodeVideo = listOf("hevc", "h264").filter { it in videoCodecs }.ifEmpty { listOf("h264") }
-        val transcodeAudio = listOf("eac3", "ac3", "aac").filter { it in audioCodecs }.ifEmpty { listOf("aac") }
+        val transcodeAudio = transcodeAudioCodecs(audioCodecs)
+        val effectiveChannels = effectiveMaxAudioChannels()
 
         return DeviceProfile(
             name = "Emberfin",
@@ -54,7 +57,7 @@ class DeviceProfileBuilder(
             ),
             transcodingProfiles = listOf(
                 TranscodingProfile(
-                    container = "ts",
+                    container = hlsContainer,
                     type = DlnaProfileType.VIDEO,
                     videoCodec = transcodeVideo.joinToString(","),
                     audioCodec = transcodeAudio.joinToString(","),
@@ -65,7 +68,7 @@ class DeviceProfileBuilder(
                     copyTimestamps = false,
                     context = EncodingContext.STREAMING,
                     enableSubtitlesInManifest = false,
-                    maxAudioChannels = caps.maxAudioChannels.toString(),
+                    maxAudioChannels = effectiveChannels.toString(),
                     minSegments = 1,
                     segmentLength = 0,
                     breakOnNonKeyFrames = true,
@@ -74,10 +77,66 @@ class DeviceProfileBuilder(
                 ),
             ),
             containerProfiles = emptyList(),
-            codecProfiles = caps.videoDecoders.filter { it.codec in videoCodecs }.map(::videoCodecProfile),
+            codecProfiles = caps.videoDecoders.filter { it.codec in videoCodecs }.map(::videoCodecProfile) +
+                listOf(videoAudioCodecProfile(effectiveChannels)),
             subtitleProfiles = subtitleProfiles(),
         )
     }
+
+    private fun directPlayAudioCodecs(): List<String> = when (outputMode) {
+        AudioOutputMode.OPTICAL_AC3 -> listOf("ac3", "aac", "mp3")
+        AudioOutputMode.AUTO -> {
+            val base = caps.audioCodecs + caps.passthroughCodecs
+            if (ffmpegEnabled) {
+                audioPolicy.directPlayCodecs(base + AudioTrackPolicy.FFMPEG_DECODABLE_CODECS + AudioTrackPolicy.LPCM_CODECS)
+            } else {
+                audioPolicy.directPlayCodecs(base + AudioTrackPolicy.LPCM_CODECS)
+            }
+        }
+        AudioOutputMode.DECODE_PCM -> {
+            val base = caps.audioCodecs + AudioTrackPolicy.LPCM_CODECS
+            if (ffmpegEnabled) {
+                audioPolicy.directPlayCodecs(base + AudioTrackPolicy.FFMPEG_DECODABLE_CODECS)
+            } else {
+                audioPolicy.directPlayCodecs(base)
+            }
+        }
+        AudioOutputMode.MANUAL -> {
+            val selected = passthroughCodecs.toCodecSet()
+            val nonSurround = setOf("aac", "mp3", "opus", "flac", "vorbis", "alac") + AudioTrackPolicy.LPCM_CODECS
+            (selected + nonSurround).distinct().sortedWith(
+                compareBy({ CODEC_PRIORITY.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it }),
+            )
+        }
+    }
+
+    private fun transcodeAudioCodecs(directAudio: List<String>): List<String> = when (outputMode) {
+        AudioOutputMode.OPTICAL_AC3 -> listOf("ac3", "aac")
+        AudioOutputMode.MANUAL -> {
+            val allowed = passthroughCodecs.toCodecSet() + "aac"
+            listOf("eac3", "ac3", "aac").filter { it in allowed }.ifEmpty { listOf("aac") }
+        }
+        AudioOutputMode.AUTO, AudioOutputMode.DECODE_PCM -> {
+            val supported = caps.audioCodecs + caps.passthroughCodecs
+            listOf("eac3", "ac3", "aac").filter { it in supported && it in directAudio }.ifEmpty { listOf("aac") }
+        }
+    }
+
+    private fun effectiveMaxAudioChannels(): Int = when (outputMode) {
+        AudioOutputMode.OPTICAL_AC3 -> caps.maxAudioChannels.coerceIn(2, 6)
+        else -> caps.maxAudioChannels.coerceIn(2, 8)
+    }
+
+    private fun videoAudioCodecProfile(maxChannels: Int): CodecProfile = CodecProfile(
+        type = CodecType.VIDEO_AUDIO,
+        conditions = listOf(
+            cond(ProfileConditionType.LESS_THAN_EQUAL, ProfileConditionValue.AUDIO_CHANNELS, maxChannels.toString()),
+        ),
+        applyConditions = emptyList(),
+        codec = null,
+        container = null,
+        subContainer = null,
+    )
 
     /** Range types each codec may direct-play, as Jellyfin serial names. */
     fun rangeTypes(codec: String): List<VideoRangeType> = buildList {
@@ -137,7 +196,13 @@ class DeviceProfileBuilder(
         ProfileCondition(condition = type, property = property, value = value, isRequired = false)
 
     companion object {
+        const val DEFAULT_HLS_CONTAINER = "mp4"
+        const val FALLBACK_HLS_CONTAINER = "ts"
         private val VIDEO_ORDER = listOf("hevc", "h264", "av1", "vp9")
+        private val CODEC_PRIORITY = listOf(
+            "eac3", "truehd", "mlp", "dts", "dca", "dts-hd", "ac3", "aac",
+            "flac", "alac", "pcm_s24le", "pcm_s16le", "pcm_s32le", "opus", "vorbis", "mp3",
+        )
         const val DIRECT_PLAY_CONTAINERS = "mkv,webm,mp4,m4v,mov,ts,mpegts,m2ts"
 
         /** Formats Media3 renders from inside the container. Anything else is burned in by the server. */
@@ -145,5 +210,17 @@ class DeviceProfileBuilder(
 
         /** Text formats fetched as separate files. */
         val EXTERNAL_SUBTITLES = listOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt")
+
+        fun from(
+            caps: DeviceCapabilities,
+            settings: PlaybackSettings,
+            ffmpegAvailable: Boolean = settings.ffmpegAudioEnabled,
+        ): DeviceProfileBuilder = DeviceProfileBuilder(
+            caps = caps,
+            audioPolicy = AudioTrackPolicy.from(settings, caps, ffmpegAvailable),
+            outputMode = settings.audioOutputMode,
+            passthroughCodecs = settings.passthroughCodecs,
+            ffmpegEnabled = ffmpegAvailable,
+        )
     }
 }

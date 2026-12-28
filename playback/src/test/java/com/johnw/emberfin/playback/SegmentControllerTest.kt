@@ -117,6 +117,19 @@ class SegmentControllerTest {
         assertEquals(SegmentUi.NextUp(10_000, 10_000), c.ui)
     }
 
+    @Test fun `B3 - rewinding inside the outro clamps anchor so remaining never exceeds countdown`() {
+        val c = controller()
+        // Entered Outro late (e.g. after seeking to 2_508_000).
+        assertNull(c.update(2_508_000))
+        assertEquals(SegmentUi.NextUp(10_000, 10_000), c.ui)
+        // Rewind 5 seconds while still inside the Outro (>= 2_500_000).
+        assertNull(c.update(2_503_000))
+        assertEquals(SegmentUi.NextUp(10_000, 10_000), c.ui)
+        // Subsequent forward progress counts down normally from the clamped anchor.
+        assertNull(c.update(2_507_000))
+        assertEquals(SegmentUi.NextUp(6_000, 10_000), c.ui)
+    }
+
     @Test fun `play now skips the countdown`() {
         val c = controller()
         c.update(2_501_000)

@@ -31,7 +31,7 @@ class Trickplay(val itemId: UUID, val mediaSourceId: String?, val info: Trickpla
         fun from(item: BaseItemDto, mediaSourceId: String?, preferredWidth: Int = 320): Trickplay? {
             val byWidth = item.trickplay?.let { map -> mediaSourceId?.let { map[it] } ?: map.values.firstOrNull() } ?: return null
             val info = byWidth.values.minByOrNull { kotlin.math.abs(it.width - preferredWidth) } ?: return null
-            if (info.thumbnailCount <= 0 || info.interval <= 0 || info.tileWidth <= 0 || info.tileHeight <= 0) return null
+            if (info.width <= 0 || info.height <= 0 || info.thumbnailCount <= 0 || info.interval <= 0 || info.tileWidth <= 0 || info.tileHeight <= 0) return null
             return Trickplay(item.id, mediaSourceId, info)
         }
 

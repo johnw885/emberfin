@@ -20,46 +20,134 @@ import androidx.media3.exoplayer.audio.AudioCapabilities
 @SuppressLint("InlinedApi")
 object AndroidDeviceCapabilities {
 
-    @OptIn(UnstableApi::class)
-    fun read(context: Context): DeviceCapabilities {
+    private data class CodecScan(
+        val videoDecoders: List<VideoDecoder>,
+        val hasDolbyVision: Boolean,
+        val platformAudioCodecs: Set<String>,
+    )
+
+    private val codecScan: CodecScan by lazy { scanMediaCodecs() }
+
+    private fun scanMediaCodecs(): CodecScan {
         val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
         fun forMime(mime: String) = decoders.filter { info ->
             info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
         }
-
         val video = listOfNotNull(
             videoDecoder(forMime("video/hevc"), "hevc", "video/hevc"),
             videoDecoder(forMime("video/avc"), "h264", "video/avc"),
             videoDecoder(forMime("video/av01"), "av1", "video/av01"),
             videoDecoder(forMime("video/x-vnd.on2.vp9"), "vp9", "video/x-vnd.on2.vp9"),
         )
-
-        val displayHdr = displayHdrTypes(context)
-        val hdr = buildSet {
-            if (Display.HdrCapabilities.HDR_TYPE_HDR10 in displayHdr) add(HdrFormat.HDR10)
-            if (Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS in displayHdr) add(HdrFormat.HDR10_PLUS)
-            if (Display.HdrCapabilities.HDR_TYPE_HLG in displayHdr) add(HdrFormat.HLG)
-            if (Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION in displayHdr && forMime("video/dolby-vision").isNotEmpty()) {
-                add(HdrFormat.DOLBY_VISION)
-            }
+        val audio = buildSet {
+            AUDIO_MIMES.forEach { (mime, codec) -> if (forMime(mime).isNotEmpty()) add(codec) }
+            add("aac")
         }
+        return CodecScan(
+            videoDecoders = video,
+            hasDolbyVision = forMime("video/dolby-vision").isNotEmpty(),
+            platformAudioCodecs = audio,
+        )
+    }
 
+    fun read(context: Context): DeviceCapabilities {
+        val scan = codecScan
+        return buildCapabilities(context, scan.videoDecoders, scan.hasDolbyVision, scan.platformAudioCodecs)
+    }
+
+    /**
+     * Refreshes HDR display modes and live audio sink capabilities (e.g. HDMI-ARC/AVR hot-plug
+     * or display change) without re-scanning [MediaCodecList] (B11).
+     */
+    fun refreshAudioAndHdr(context: Context, current: DeviceCapabilities): DeviceCapabilities {
+        val hasDv = HdrFormat.DOLBY_VISION in current.hdr || codecScan.hasDolbyVision
+        val platformAudio = current.audioCodecs.filterTo(mutableSetOf()) { it in BASE_PLATFORM_CODECS }.ifEmpty { codecScan.platformAudioCodecs }
+        return buildCapabilities(context, current.videoDecoders, hasDv, platformAudio)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildCapabilities(
+        context: Context,
+        videoDecoders: List<VideoDecoder>,
+        hasDolbyVisionDecoder: Boolean,
+        platformAudioCodecs: Set<String>,
+    ): DeviceCapabilities {
+        val hdr = readHdrFormats(displayHdrTypes(context), hasDolbyVisionDecoder)
         val audioCaps = runCatching {
             AudioCapabilities.getCapabilities(context, AudioAttributes.DEFAULT, null)
         }.getOrNull()
-        val audio = buildSet {
-            AUDIO_MIMES.forEach { (mime, codec) -> if (forMime(mime).isNotEmpty()) add(codec) }
-            if (audioCaps?.supportsEncoding(C.ENCODING_AC3) == true) add("ac3")
-            if (audioCaps?.supportsEncoding(C.ENCODING_E_AC3) == true) add("eac3")
+        val parsed = parseAudioCapabilities(
+            supportsAc3 = audioCaps?.supportsEncoding(C.ENCODING_AC3) == true,
+            supportsEac3 = audioCaps?.supportsEncoding(C.ENCODING_E_AC3) == true,
+            supportsEac3Joc = audioCaps?.supportsEncoding(C.ENCODING_E_AC3_JOC) == true,
+            supportsDts = audioCaps?.supportsEncoding(C.ENCODING_DTS) == true,
+            supportsDtsHd = audioCaps?.supportsEncoding(C.ENCODING_DTS_HD) == true,
+            supportsDtsUhdP2 = audioCaps?.supportsEncoding(C.ENCODING_DTS_UHD_P2) == true,
+            supportsTrueHd = audioCaps?.supportsEncoding(C.ENCODING_DOLBY_TRUEHD) == true,
+            rawMaxChannels = audioCaps?.maxChannelCount,
+            platformAudioCodecs = platformAudioCodecs,
+        )
+        return DeviceCapabilities(
+            videoDecoders = videoDecoders,
+            hdr = hdr,
+            audioCodecs = parsed.audioCodecs,
+            maxAudioChannels = parsed.maxAudioChannels,
+            atmosPassthrough = parsed.atmosPassthrough,
+            passthroughCodecs = parsed.passthroughCodecs,
+        )
+    }
+
+    internal data class ParsedAudioCaps(
+        val audioCodecs: Set<String>,
+        val passthroughCodecs: Set<String>,
+        val maxAudioChannels: Int,
+        val atmosPassthrough: Boolean,
+    )
+
+    internal fun parseAudioCapabilities(
+        supportsAc3: Boolean,
+        supportsEac3: Boolean,
+        supportsEac3Joc: Boolean,
+        supportsDts: Boolean,
+        supportsDtsHd: Boolean,
+        supportsDtsUhdP2: Boolean,
+        supportsTrueHd: Boolean,
+        rawMaxChannels: Int?,
+        platformAudioCodecs: Set<String> = emptySet(),
+    ): ParsedAudioCaps {
+        val passthrough = buildSet {
+            if (supportsAc3) add("ac3")
+            if (supportsEac3 || supportsEac3Joc) add("eac3")
+            if (supportsDts || supportsDtsHd || supportsDtsUhdP2) {
+                add("dts")
+                add("dca")
+            }
+            if (supportsDtsHd || supportsDtsUhdP2) add("dts-hd")
+            if (supportsTrueHd) {
+                add("truehd")
+                add("mlp")
+            }
+        }
+        val allAudio = buildSet {
+            addAll(platformAudioCodecs)
+            addAll(passthrough)
             add("aac")
         }
-        return DeviceCapabilities(
-            videoDecoders = video,
-            hdr = hdr,
-            audioCodecs = audio,
-            maxAudioChannels = (audioCaps?.maxChannelCount ?: 6).coerceIn(2, 8),
-            atmosPassthrough = audioCaps?.supportsEncoding(C.ENCODING_E_AC3_JOC) == true,
+        return ParsedAudioCaps(
+            audioCodecs = allAudio,
+            passthroughCodecs = passthrough,
+            maxAudioChannels = (rawMaxChannels ?: 6).coerceIn(2, 8),
+            atmosPassthrough = supportsEac3Joc,
         )
+    }
+
+    internal fun readHdrFormats(displayHdr: Set<Int>, hasDolbyVisionDecoder: Boolean): Set<HdrFormat> = buildSet {
+        if (Display.HdrCapabilities.HDR_TYPE_HDR10 in displayHdr) add(HdrFormat.HDR10)
+        if (Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS in displayHdr) add(HdrFormat.HDR10_PLUS)
+        if (Display.HdrCapabilities.HDR_TYPE_HLG in displayHdr) add(HdrFormat.HLG)
+        if (Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION in displayHdr && hasDolbyVisionDecoder) {
+            add(HdrFormat.DOLBY_VISION)
+        }
     }
 
     private fun videoDecoder(infos: List<MediaCodecInfo>, codec: String, mime: String): VideoDecoder? {
@@ -103,6 +191,8 @@ object AndroidDeviceCapabilities {
         }
         return types
     }
+
+    private val BASE_PLATFORM_CODECS = setOf("aac", "mp3", "opus", "flac", "vorbis")
 
     private val AUDIO_MIMES = listOf(
         "audio/eac3" to "eac3",
