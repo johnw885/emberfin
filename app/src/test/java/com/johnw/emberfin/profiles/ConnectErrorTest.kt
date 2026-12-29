@@ -41,6 +41,10 @@ class ConnectErrorTest {
 
     @Test fun loadErrorsNameTheReason() {
         assertEquals("Couldn't load this title. ${ConnectionProblem.TIMEOUT.message}", loadError("this title", TimeoutException("x")))
+        assertEquals(
+            "Couldn't load this title. This TV can't find the server. Check the TV's network connection, then try again.",
+            loadError("this title", TimeoutException("x", UnknownHostException("h"))),
+        )
         assertEquals("Couldn't load this title (gone).", loadError("this title", IllegalStateException("gone")))
     }
 }

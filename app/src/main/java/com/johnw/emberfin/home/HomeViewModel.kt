@@ -279,5 +279,5 @@ fun loadError(what: String, e: Exception): String = when (val problem = Connecti
         else "Couldn't load $what (${e.message ?: e.javaClass.simpleName})."
     // The profile's server is a Jellyfin server, so something else answered (or this app misread it).
     ConnectionProblem.NOT_JELLYFIN -> "Couldn't load $what: the answer didn't look like Jellyfin's. Is a proxy's sign-in page in the way?"
-    else -> "Couldn't load $what. ${problem.message}"
+    else -> "Couldn't load $what. ${problem.savedServerMessage}"
 }

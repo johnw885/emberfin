@@ -38,7 +38,7 @@ class PlayerErrorTextTest {
 
     @Test fun `a title that can't load names the connection problem`() {
         fun text(cause: Exception) = playLoadError(TimeoutException("x", cause))
-        assertTrue(text(UnknownHostException("h")).endsWith(ConnectionProblem.NAME_NOT_FOUND.message))
+        assertTrue(text(UnknownHostException("h")).endsWith(ConnectionProblem.NAME_NOT_FOUND.savedServerMessage))
         assertTrue(text(ConnectException("refused")).endsWith(ConnectionProblem.REFUSED.message))
         assertTrue(text(LocalNetworkNotAllowedException(ConnectException("x"))).endsWith(ConnectionProblem.LOCAL_NETWORK_NOT_ALLOWED.message))
         assertTrue(playLoadError(InvalidStatusException(503)).endsWith(ConnectionProblem.SERVER_ERROR.message))
