@@ -39,7 +39,7 @@ object ImageUrls {
     fun landscape(api: ApiClient, item: BaseItemDto, width: Int = Width.LANDSCAPE): ImageRef? {
         val blurs = item.imageBlurHashes
         item.imageTags?.get(ImageType.THUMB)?.let { return ImageRef(url(api, item.id, ImageType.THUMB, it, width), blur(blurs, ImageType.THUMB, it)) }
-        if (item.type == BaseItemKind.EPISODE || item.type == BaseItemKind.VIDEO) {
+        if (item.type == BaseItemKind.EPISODE || item.type == BaseItemKind.VIDEO || item.type == BaseItemKind.MUSIC_VIDEO) {
             item.imageTags?.get(ImageType.PRIMARY)?.let { return ImageRef(url(api, item.id, ImageType.PRIMARY, it, width), blur(blurs, ImageType.PRIMARY, it)) }
         }
         item.backdropImageTags?.firstOrNull()?.let { return ImageRef(url(api, item.id, ImageType.BACKDROP, it, width, 0), blur(blurs, ImageType.BACKDROP, it)) }

@@ -17,11 +17,7 @@ class LibraryViewsTest {
         collectionType = type,
     )
 
-    @Test fun classifiesMixedAndMusicVideos() {
-        assertTrue(LibraryViews.isMixed(view(1, null)))
-        assertTrue(LibraryViews.isMixed(view(2, CollectionType.UNKNOWN)))
-        assertTrue(LibraryViews.isMixed(view(3, CollectionType.FOLDERS)))
-        assertFalse(LibraryViews.isMixed(view(4, CollectionType.MOVIES)))
+    @Test fun classifiesMusicVideos() {
         assertTrue(LibraryViews.isMusicVideos(view(5, CollectionType.MUSICVIDEOS)))
         assertFalse(LibraryViews.isMusicVideos(view(6, CollectionType.HOMEVIDEOS)))
     }
@@ -32,5 +28,15 @@ class LibraryViewsTest {
 
         val musicVideosOnly = listOf(view(2, CollectionType.MUSICVIDEOS))
         assertEquals(listOf(Tab.Home, Tab.MyList, Tab.MusicVideos), LibraryViews.tabsFor(musicVideosOnly))
+    }
+
+    @Test fun foldersViewGetsItsOwnTabAndNoShowsOrMovies() {
+        val folders = view(1, CollectionType.FOLDERS)
+        assertEquals(listOf(Tab.Home, Tab.MyList, Tab.Folders), LibraryViews.tabsFor(listOf(folders)))
+        assertFalse(Tab.Folders in LibraryViews.tabsFor(listOf(view(2, null), view(3, CollectionType.MOVIES))))
+    }
+
+    @Test fun kidsGetNoFoldersOrVideoTabs() {
+        assertEquals(listOf(Tab.Home, Tab.Shows, Tab.Movies, Tab.MyList), LibraryViews.forKids(Tab.entries))
     }
 }

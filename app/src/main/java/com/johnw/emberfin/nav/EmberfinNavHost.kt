@@ -21,6 +21,7 @@ import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.details.DetailsScreen
 import com.johnw.emberfin.details.PersonScreen
 import com.johnw.emberfin.details.ThemeMusic
+import com.johnw.emberfin.library.FolderScreen
 import com.johnw.emberfin.player.PlayerArgs
 import com.johnw.emberfin.player.PlayerScreen
 import com.johnw.emberfin.profiles.AddProfileScreen
@@ -48,6 +49,7 @@ class AppNavigator(
 ) {
     fun details(itemId: String) = nav.navigate(DetailsRoute(itemId))
     fun person(personId: String) = nav.navigate(PersonRoute(personId))
+    fun folder(id: String, title: String) = nav.navigate(FolderRoute(id, title))
     fun play(itemId: String, startMs: Long = PlayerArgs.RESUME, queue: List<String> = emptyList()) {
         // One decoder/audio focus at a time: the billboard's trailer and theme music stop before the player opens.
         preview?.release()
@@ -187,6 +189,7 @@ fun EmberfinNavHost(
         composable<MainRoute> { MainScreen(app) }
         composable<DetailsRoute> { entry -> DetailsScreen(entry.toRoute<DetailsRoute>().itemId, app) }
         composable<PersonRoute> { entry -> PersonScreen(entry.toRoute<PersonRoute>().personId, app) }
+        composable<FolderRoute> { entry -> FolderScreen(entry.toRoute<FolderRoute>(), app) }
         composable<PlayerRoute>(
             enterTransition = { fadeIn(tween(120)) },
             exitTransition = { fadeOut(tween(120)) },

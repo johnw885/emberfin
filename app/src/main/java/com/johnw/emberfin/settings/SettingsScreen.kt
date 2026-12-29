@@ -235,6 +235,11 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     vm.update { it.copy(themeMusic = !it.themeMusic) }
                 }
             }
+            item {
+                SettingRow("Seasonal rows on Home", onOff(s.seasonalRows), hint = "Christmas Movies from mid-November, Halloween Movies in October") {
+                    vm.update { it.copy(seasonalRows = !it.seasonalRows) }
+                }
+            }
 
             section("About")
             aboutSection(vm, server, nav) { title, labels, selected, onPick ->

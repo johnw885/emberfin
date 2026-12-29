@@ -58,6 +58,8 @@ data class AppSettings(
     val billboardTrailers: Boolean = true,
     /** The title's theme song, quietly, on series and movie pages. */
     val themeMusic: Boolean = true,
+    /** Home's seasonal rows: Christmas Movies and Halloween Movies (see [com.johnw.emberfin.data.Seasons]). */
+    val seasonalRows: Boolean = true,
 ) {
     fun playback() = PlaybackSettings(
         maxStreamingBitrate = maxBitrate,
@@ -107,6 +109,7 @@ data class AppSettings(
                 subtitleBackground = mine(Keys.SUBTITLE_BACKGROUND, Keys::scopedBoolean) ?: d.subtitleBackground,
                 billboardTrailers = mine(Keys.BILLBOARD_TRAILERS, Keys::scopedBoolean) ?: d.billboardTrailers,
                 themeMusic = mine(Keys.THEME_MUSIC, Keys::scopedBoolean) ?: d.themeMusic,
+                seasonalRows = mine(Keys.SEASONAL_ROWS, Keys::scopedBoolean) ?: d.seasonalRows,
             )
         }
 
@@ -151,6 +154,7 @@ data class AppSettings(
             mine(Keys.SUBTITLE_BACKGROUND, Keys::scopedBoolean, s.subtitleBackground, before.subtitleBackground)
             mine(Keys.BILLBOARD_TRAILERS, Keys::scopedBoolean, s.billboardTrailers, before.billboardTrailers)
             mine(Keys.THEME_MUSIC, Keys::scopedBoolean, s.themeMusic, before.themeMusic)
+            mine(Keys.SEASONAL_ROWS, Keys::scopedBoolean, s.seasonalRows, before.seasonalRows)
         }
 
         /** Removes every per-profile key belonging to [profileKey]. */
@@ -180,11 +184,12 @@ data class AppSettings(
         val SUBTITLE_BACKGROUND = booleanPreferencesKey("subtitle_background")
         val BILLBOARD_TRAILERS = booleanPreferencesKey("billboard_trailers")
         val THEME_MUSIC = booleanPreferencesKey("theme_music")
+        val SEASONAL_ROWS = booleanPreferencesKey("seasonal_rows")
         fun segment(type: MediaSegmentType) = stringPreferencesKey("segment_${type.name.lowercase()}")
 
         /** The per-profile keys (the TV-wide ones are stored at top level). */
         val PROFILE: List<Preferences.Key<*>> =
-            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC) + SEGMENT_TYPES.map(::segment)
+            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC, SEASONAL_ROWS) + SEGMENT_TYPES.map(::segment)
 
         fun profilePrefix(profile: String): String = "p/$profile/"
 

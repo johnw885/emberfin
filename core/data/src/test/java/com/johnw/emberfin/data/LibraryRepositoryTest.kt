@@ -87,6 +87,38 @@ class LibraryRepositoryTest {
         assertFalse(LibraryRepository.isMusicVideos(view(null)))
     }
 
+    @Test fun `only the Folders view is a folders view and it is never mixed`() {
+        assertTrue(LibraryRepository.isFolders(view(CollectionType.FOLDERS)))
+        listOf(null, CollectionType.UNKNOWN, CollectionType.MOVIES, CollectionType.HOMEVIDEOS).forEach {
+            assertFalse(LibraryRepository.isFolders(view(it)))
+        }
+        CollectionType.entries.filter { it != CollectionType.UNKNOWN }.forEach { assertFalse("$it", LibraryRepository.isMixed(view(it))) }
+    }
+
+    @Test fun `a folder asks for its direct children, folders first, then by name`() {
+        val r = LibraryRepository().folderRequest(uuid(1), uuid(2), start = 200, limit = 100)
+        assertEquals(uuid(2), r.parentId)
+        assertEquals(false, r.recursive)
+        assertEquals(false, r.collapseBoxSetItems)
+        assertEquals(listOf(ItemSortBy.IS_FOLDER, ItemSortBy.SORT_NAME), r.sortBy?.toList())
+        assertEquals(listOf(SortOrder.ASCENDING, SortOrder.ASCENDING), r.sortOrder?.toList())
+        assertEquals(200, r.startIndex)
+        assertEquals(100, r.limit)
+        assertEquals(true, r.enableTotalRecordCount)
+    }
+
+    @Test fun `folders leave out libraries the app can't show`() {
+        assertFalse(LibraryRepository.showsInFolder(view(CollectionType.MUSIC)))
+        assertFalse(LibraryRepository.showsInFolder(view(CollectionType.BOOKS)))
+        assertTrue(LibraryRepository.showsInFolder(view(CollectionType.MOVIES)))
+        assertTrue(LibraryRepository.showsInFolder(BaseItemDto(id = uuid(3), type = BaseItemKind.FOLDER)))
+    }
+
+    @Test fun `search and My List include music videos`() {
+        assertTrue(BaseItemKind.MUSIC_VIDEO in LibraryRepository.SearchKinds)
+        assertTrue(BaseItemKind.MUSIC_VIDEO in LibraryRepository.FavoriteKinds)
+    }
+
     @Test fun `sortOrders keeps tie-breaker SORT_NAME ascending when primary sort is descending`() {
         assertEquals(
             listOf(SortOrder.DESCENDING, SortOrder.ASCENDING),
