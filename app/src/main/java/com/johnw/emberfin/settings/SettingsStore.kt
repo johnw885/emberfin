@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.johnw.emberfin.home.HomeRowGroup
+import com.johnw.emberfin.home.HomeRowPrefs
 import com.johnw.emberfin.playback.AudioOutputMode
 import com.johnw.emberfin.playback.FrameRateMode
 import com.johnw.emberfin.playback.PassthroughCodecs
@@ -60,7 +62,23 @@ data class AppSettings(
     val themeMusic: Boolean = true,
     /** Home's seasonal rows: Christmas Movies and Halloween Movies (see [com.johnw.emberfin.data.Seasons]). */
     val seasonalRows: Boolean = true,
+    /** Home's rows from the top; empty = the default mix. Read and change them through [homeRows]. */
+    val homeRowOrder: List<HomeRowGroup> = emptyList(),
+    /** The rows hidden on Home, except the seasonal ones ([seasonalRows], which is older). */
+    val homeRowsHidden: Set<HomeRowGroup> = emptySet(),
+    /** Hide the picture and synopsis of episodes that weren't started yet (see [com.johnw.emberfin.ui.SpoilerGuard]). */
+    val spoilerFree: Boolean = false,
 ) {
+    /** How Home is arranged, with [seasonalRows] as one of the hidden rows. */
+    val homeRows: HomeRowPrefs
+        get() = HomeRowPrefs(homeRowOrder, if (seasonalRows) homeRowsHidden else homeRowsHidden + HomeRowGroup.Seasonal)
+
+    fun withHomeRows(rows: HomeRowPrefs) = copy(
+        homeRowOrder = rows.order,
+        homeRowsHidden = rows.hidden - HomeRowGroup.Seasonal,
+        seasonalRows = rows.shows(HomeRowGroup.Seasonal),
+    )
+
     fun playback() = PlaybackSettings(
         maxStreamingBitrate = maxBitrate,
         preferAtmos = preferAtmos,
@@ -110,8 +128,15 @@ data class AppSettings(
                 billboardTrailers = mine(Keys.BILLBOARD_TRAILERS, Keys::scopedBoolean) ?: d.billboardTrailers,
                 themeMusic = mine(Keys.THEME_MUSIC, Keys::scopedBoolean) ?: d.themeMusic,
                 seasonalRows = mine(Keys.SEASONAL_ROWS, Keys::scopedBoolean) ?: d.seasonalRows,
+                homeRowOrder = mine(Keys.HOME_ROW_ORDER, Keys::scopedString)?.let(::rowGroups) ?: d.homeRowOrder,
+                homeRowsHidden = mine(Keys.HOME_ROWS_HIDDEN, Keys::scopedString)?.let(::rowGroups)?.toSet() ?: d.homeRowsHidden,
+                spoilerFree = mine(Keys.SPOILER_FREE, Keys::scopedBoolean) ?: d.spoilerFree,
             )
         }
+
+        /** Stored as "resume,nextup,…"; ids this version doesn't know are skipped. */
+        private fun rowGroups(stored: String): List<HomeRowGroup> = stored.split(',').mapNotNull(HomeRowGroup::fromId).distinct()
+        private fun stored(groups: Collection<HomeRowGroup>): String = groups.joinToString(",") { it.id }
 
         /** True when [profile] (or shared preferences) explicitly customized subtitle scale or background. */
         fun hasCustomSubtitles(p: Preferences, profile: String? = null): Boolean {
@@ -155,6 +180,9 @@ data class AppSettings(
             mine(Keys.BILLBOARD_TRAILERS, Keys::scopedBoolean, s.billboardTrailers, before.billboardTrailers)
             mine(Keys.THEME_MUSIC, Keys::scopedBoolean, s.themeMusic, before.themeMusic)
             mine(Keys.SEASONAL_ROWS, Keys::scopedBoolean, s.seasonalRows, before.seasonalRows)
+            mine(Keys.HOME_ROW_ORDER, Keys::scopedString, stored(s.homeRowOrder), stored(before.homeRowOrder))
+            mine(Keys.HOME_ROWS_HIDDEN, Keys::scopedString, stored(s.homeRowsHidden), stored(before.homeRowsHidden))
+            mine(Keys.SPOILER_FREE, Keys::scopedBoolean, s.spoilerFree, before.spoilerFree)
         }
 
         /** Removes every per-profile key belonging to [profileKey]. */
@@ -185,11 +213,14 @@ data class AppSettings(
         val BILLBOARD_TRAILERS = booleanPreferencesKey("billboard_trailers")
         val THEME_MUSIC = booleanPreferencesKey("theme_music")
         val SEASONAL_ROWS = booleanPreferencesKey("seasonal_rows")
+        val HOME_ROW_ORDER = stringPreferencesKey("home_row_order")
+        val HOME_ROWS_HIDDEN = stringPreferencesKey("home_rows_hidden")
+        val SPOILER_FREE = booleanPreferencesKey("spoiler_free")
         fun segment(type: MediaSegmentType) = stringPreferencesKey("segment_${type.name.lowercase()}")
 
         /** The per-profile keys (the TV-wide ones are stored at top level). */
         val PROFILE: List<Preferences.Key<*>> =
-            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC, SEASONAL_ROWS) + SEGMENT_TYPES.map(::segment)
+            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC, SEASONAL_ROWS, HOME_ROW_ORDER, HOME_ROWS_HIDDEN, SPOILER_FREE) + SEGMENT_TYPES.map(::segment)
 
         fun profilePrefix(profile: String): String = "p/$profile/"
 

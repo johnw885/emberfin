@@ -1,8 +1,10 @@
 package com.johnw.emberfin.search
 
+import com.johnw.emberfin.ui.SpoilerGuard
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ImageType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -45,5 +47,17 @@ class VoiceSearchTest {
         assertEquals("S1:E1  ·  Dulcinea", rows[1].subtitle)
         assertEquals(44 * 60_000L, rows[1].durationMs)
         assertEquals(VoiceSearchRows.COLUMNS.size, VoiceSearchRows.values(0, rows[0]).size)
+    }
+
+    @Test fun `spoiler-free mode keeps a hidden episode's still and synopsis out of system search`() {
+        val episode = BaseItemDto(
+            id = UUID(0, 7), type = BaseItemKind.EPISODE, seriesName = "Show", overview = "Everyone leaves.",
+            imageTags = mapOf(ImageType.PRIMARY to "still"),
+        )
+        fun row(on: Boolean) = VoiceSearchRows.from(listOf(episode), { it.imageTags?.get(ImageType.PRIMARY) }, spoilers = SpoilerGuard(on)).single()
+        assertEquals("still", row(on = false).image)
+        assertEquals("Everyone leaves.", row(on = false).subtitle)
+        assertEquals(null, row(on = true).image)
+        assertEquals(SpoilerGuard.HIDDEN_OVERVIEW, row(on = true).subtitle)
     }
 }

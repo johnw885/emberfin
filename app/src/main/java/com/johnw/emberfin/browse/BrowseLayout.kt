@@ -64,6 +64,7 @@ import com.johnw.emberfin.ui.HeroScrims
 import com.johnw.emberfin.ui.ItemFormat
 import com.johnw.emberfin.ui.KenBurnsBackdrop
 import com.johnw.emberfin.ui.LandscapeTile
+import com.johnw.emberfin.ui.LocalSpoilerGuard
 import com.johnw.emberfin.ui.MetaLine
 import com.johnw.emberfin.ui.PosterTile
 import com.johnw.emberfin.ui.Emberfin
@@ -369,10 +370,17 @@ private fun HeroBackdrop(
     val backdropAlpha = animateFloatAsState(if (videoOn) 0f else 1f, tween(if (videoOn) 800 else 350), label = "backdrop")
     // Ken Burns drift on the billboard only; the focus hero changes too often for it.
     KenBurnsBackdrop(
-        item?.let { ItemFormat.backdrop(api, details(it) ?: it) },
+        item?.let { LocalSpoilerGuard.current.backdrop(api, fullItem(it, details)) },
         Modifier.fillMaxSize().graphicsLayer { alpha = backdropAlpha.value },
         animate = !focus.inRows && !videoOn,
     )
+}
+
+/** [item] with everything [details] has, but the row's own watched state: the details aren't fetched again after a refresh. */
+@Composable
+private fun fullItem(item: BaseItemDto, details: (BaseItemDto) -> BaseItemDto?): BaseItemDto {
+    val full = details(item) ?: return item
+    return remember(item, full) { full.copy(userData = item.userData ?: full.userData) }
 }
 
 @Composable
@@ -389,7 +397,7 @@ private fun HeroArea(
     onButtonFocused: () -> Unit,
 ) {
     val shown = heroState.shown(focus, billboard)
-    val showItem = shown?.let { details(it) ?: it }
+    val showItem = shown?.let { fullItem(it, details) }
     AnimatedContent(
         targetState = showItem to focus.inRows,
         transitionSpec = { fadeIn(tween(320, delayMillis = 60)) togetherWith fadeOut(tween(180)) },
@@ -430,6 +438,7 @@ private fun ContentRow(
         }
         val rowState = rememberLazyListState()
         val scope = rememberCoroutineScope()
+        val spoilers = LocalSpoilerGuard.current
         // The row holding the remembered tile scrolls it into view so focus can be restored.
         // The remembered tile, or (if it left the row) the one now in its place.
         val restoreAt = remember(row.items, restoreItemId, restoreIndex) {
@@ -452,7 +461,7 @@ private fun ContentRow(
                     val m = if (restore) Modifier.focusRequester(restoreRequester!!) else Modifier
                     when (row.style) {
                         RowStyle.Landscape -> LandscapeTile(
-                            art = ItemFormat.landscape(api, item),
+                            art = spoilers.landscape(api, item),
                             title = ItemFormat.title(item),
                             subtitle = ItemFormat.tileLine(item),
                             progress = ItemFormat.progress(item),
@@ -463,7 +472,7 @@ private fun ContentRow(
                             modifier = m,
                         )
                         RowStyle.Poster -> PosterTile(
-                            art = ItemFormat.poster(api, item),
+                            art = spoilers.poster(api, item),
                             title = ItemFormat.title(item),
                             progress = ItemFormat.progress(item),
                             played = ItemFormat.played(item),
@@ -527,7 +536,7 @@ fun HeroInfo(
             Spacer(Modifier.height(4.dp))
             Text(it, style = EmberfinType.bodyStrong, color = Emberfin.colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        item.overview?.let {
+        LocalSpoilerGuard.current.overview(item)?.let {
             Spacer(Modifier.height(6.dp))
             Text(it, style = EmberfinType.body, color = Emberfin.colors.onBackground.copy(alpha = 0.85f), maxLines = overviewLines, overflow = TextOverflow.Ellipsis)
         }

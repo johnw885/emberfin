@@ -1,8 +1,13 @@
 Emberfin turns your Jellyfin media server into a living-room streaming experience on Android TV and Google TV. It's a client for Jellyfin: you need your own Jellyfin server (version 12.0 or newer). Emberfin is an independent open-source project, not affiliated with the Jellyfin project.
 
+Plays movies, TV shows and home videos. Live TV, DVR and music aren't supported yet.
+
 <b>Made for the remote</b>
 • "Who's watching?" profiles, with Quick Connect or username and password sign-in
 • A home screen with a featured billboard (muted trailer previews when your server has local trailers), Continue Watching, Next Up, Recently Added, "Because you watched…", genres, collections, playlists and My List
+• Home rows: each profile chooses which rows show and in what order
+• Spoiler-free mode: hides the picture and synopsis of episodes you haven't started
+• Shuffle a series, a collection or a playlist
 • Shows and Movies tabs with sorting and filters, details pages with seasons, episodes, cast and More Like This
 • Search with an on-screen keyboard or your remote's microphone
 
@@ -10,8 +15,12 @@ Emberfin turns your Jellyfin media server into a living-room streaming experienc
 • Direct play first, using your TV's real decoders and HDR support; the server only converts what your device can't play
 • Dolby Vision, HDR10, HDR10+ and HLG
 • Dolby Digital Plus / Atmos, Dolby Digital, DTS, DTS-HD and Dolby TrueHD audio — passed through when your receiver supports it or decoded on the TV via the bundled FFmpeg decoder, with Automatic, Optical / ARC, Decode on TV and Manual output modes
-• Skip Intro and Skip Recap, a next-episode countdown, an Episodes panel and "Are you still watching?"
-• Trickplay thumbnails while scrubbing, subtitle size and background settings, frame-rate matching
+• Choose the version and quality while you watch
+• Skip Intro and Skip Recap, chapters, a next-episode countdown, an Episodes panel and "Are you still watching?"
+• Audio delay and subtitle timing, to put sound and subtitles back in sync
+• Subtitle size and background settings, and styled ASS subtitles burned in by the server if you want their original look
+• Picture size: Fit, Fill or Zoom
+• Trickplay thumbnails while scrubbing, frame-rate matching
 • Each series remembers your audio and subtitle choice
 • Start and control playback on the TV from the Jellyfin app on your phone
 

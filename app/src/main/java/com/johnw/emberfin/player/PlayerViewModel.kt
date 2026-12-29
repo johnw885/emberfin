@@ -38,6 +38,7 @@ import com.johnw.emberfin.playback.TrackMemory
 import com.johnw.emberfin.playback.Trickplay
 import com.johnw.emberfin.ui.Art
 import com.johnw.emberfin.ui.ItemFormat
+import com.johnw.emberfin.ui.SpoilerGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,6 +63,7 @@ import org.jellyfin.sdk.model.serializer.toUUID
  * How to open the player. Session 3's details page passes the item id and either [RESUME]
  * (Play/Resume: continue from the server's resume point) or 0 (Restart). A remote client's
  * "play on" may add a [queue] (containing [itemId]) and the audio/subtitle indexes it wants.
+ * [shuffle]: [queue] is in random order, and playback ends with it (see [PlayQueue.shuffled]).
  */
 data class PlayerArgs(
     val itemId: String,
@@ -69,6 +71,7 @@ data class PlayerArgs(
     val queue: List<String> = emptyList(),
     val audioIndex: Int? = null,
     val subtitleIndex: Int? = null,
+    val shuffle: Boolean = false,
 ) {
     companion object {
         const val RESUME = -1L
@@ -161,7 +164,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
-    private val episodesPanel = EpisodesPanelController(app.library, session, viewModelScope) { item }
+    private val episodesPanel = EpisodesPanelController(app.library, session, viewModelScope, SpoilerGuard(appSettings.spoilerFree)) { item }
     /** Non-null while the Episodes panel is open. */
     val episodes: StateFlow<EpisodesPanel?> = episodesPanel.panel
 
@@ -183,7 +186,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private var containerStep: FallbackPolicy.FallbackStep? = null
 
     /** What plays, in order. Next episodes are added as they play, so Previous works. */
-    private val queue = PlayQueue(args.queue.map { it.toUUID() }, args.itemId.toUUID(), args.startPositionMs)
+    private val queue = PlayQueue(args.queue.map { it.toUUID() }, args.itemId.toUUID(), args.startPositionMs, args.shuffle)
 
     private val stillWatching = StillWatchingPolicy(
         enabled = appSettings.stillWatching,
@@ -340,9 +343,11 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     /**
      * The next thing to play: the queue's next item, else (for an episode) the series' next
      * episode, else (for a film) the next film in its collection. Plays from its resume point.
+     * A shuffled queue just ends.
      */
     private suspend fun findNext(item: BaseItemDto): BaseItemDto? {
         queue.peekNext?.let { id -> return runCatchingCancellable { app.library.item(api, userId, id) }.getOrNull() }
+        if (queue.shuffled) return null
         if (item.type == BaseItemKind.MOVIE) {
             return runCatchingCancellable { app.library.nextInCollection(session, item) }
                 .onFailure { Log.w(TAG, "No next film in the collection", it) }.getOrNull()

@@ -43,6 +43,9 @@ import com.johnw.emberfin.diagnostics.DiagnosticsContent
 import com.johnw.emberfin.diagnostics.DiagnosticsState
 import com.johnw.emberfin.diagnostics.QrCode
 import com.johnw.emberfin.diagnostics.REPORT_TAG
+import com.johnw.emberfin.home.HomeRowGroup
+import com.johnw.emberfin.home.HomeRowPrefs
+import com.johnw.emberfin.home.HomeRowsContent
 import com.johnw.emberfin.library.GridContent
 import com.johnw.emberfin.library.GridKind
 import com.johnw.emberfin.library.SimpleGridState
@@ -283,5 +286,48 @@ class DpadTest {
         rule.waitForIdle()
         rule.onNodeWithTag("pass").assertIsFocused().performImeAction()
         assertEquals("me/pw", submitted)
+    }
+
+    /** Settings → Home rows: OK opens a row's menu, and a moved row keeps the focus wherever it lands. */
+    @Test fun homeRowsMoveHideAndResetWithTheDpad() {
+        var prefs by mutableStateOf(HomeRowPrefs())
+        show { HomeRowsContent(prefs, onChange = { change -> prefs = change(prefs) }) }
+        fun row(text: String) = rule.onNode(hasText(text) and hasClickAction() and !hasAnyAncestor(isDialog()))
+        row("Continue Watching").assertIsFocused()
+        // The first row can't go up: Hide, Move down.
+        press(Key.DirectionCenter)
+        rule.onNodeWithText("Move up").assertDoesNotExist()
+        rule.onNodeWithText("Hide").assertIsFocused()
+        press(Key.DirectionDown, inDialog = true)
+        rule.onNodeWithText("Move down").assertIsFocused()
+        press(Key.DirectionCenter, inDialog = true)
+        assertEquals(listOf(HomeRowGroup.NextUp, HomeRowGroup.ContinueWatching), prefs.groups.take(2))
+        row("Continue Watching").assertIsFocused().assertIsDisplayed()
+
+        // The last row to the top: it scrolls back into view with the focus.
+        repeat(7) { press(Key.DirectionDown) }
+        row("Genres").assertIsFocused()
+        press(Key.DirectionCenter)
+        rule.onNodeWithText("Move down").assertDoesNotExist()
+        press(Key.DirectionDown, inDialog = true)
+        press(Key.DirectionDown, inDialog = true)
+        rule.onNodeWithText("Move to top").assertIsFocused()
+        press(Key.DirectionCenter, inDialog = true)
+        assertEquals(HomeRowGroup.Genres, prefs.groups.first())
+        row("Genres").assertIsFocused().assertIsDisplayed()
+
+        // Hiding keeps the row in place, marked.
+        press(Key.DirectionCenter)
+        press(Key.DirectionCenter, inDialog = true)
+        assertEquals(setOf(HomeRowGroup.Genres), prefs.hidden)
+        row("Genres").assertIsFocused()
+        rule.onNode(hasText("Hidden") and hasText("Genres")).assertExists()
+
+        // Reset, at the end of the list, keeps the focus too.
+        repeat(9) { press(Key.DirectionDown) }
+        row("Reset to default").assertIsFocused()
+        press(Key.DirectionCenter)
+        assertEquals(HomeRowPrefs(), prefs)
+        row("Reset to default").assertIsFocused()
     }
 }

@@ -20,6 +20,7 @@ import com.johnw.emberfin.details.PersonViewModel
 import com.johnw.emberfin.details.ThemeMusic
 import com.johnw.emberfin.diagnostics.DiagnosticsViewModel
 import com.johnw.emberfin.diagnostics.PlaybackErrorLog
+import com.johnw.emberfin.home.HomeRowsViewModel
 import com.johnw.emberfin.home.HomeViewModel
 import com.johnw.emberfin.library.GridKind
 import com.johnw.emberfin.library.GridViewModel
@@ -86,5 +87,6 @@ fun appModule(app: EmberfinApp) = module {
     viewModel { (personId: String) -> PersonViewModel(get(), get<SessionManager>().require(), personId) }
     viewModel { SearchViewModel(get(), get<SessionManager>().require()) }
     viewModel { SettingsViewModel(get(), get(), get(), get<SessionManager>().require(), get(), get()) }
+    viewModel { HomeRowsViewModel(get(), get<SessionManager>().require()) }
     viewModel { DiagnosticsViewModel(get(), get<SessionManager>().require(), get(), get(), get()) }
 }

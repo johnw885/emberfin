@@ -44,6 +44,7 @@ import com.johnw.emberfin.ui.Art
 import com.johnw.emberfin.ui.Dimens
 import com.johnw.emberfin.ui.ItemFormat
 import com.johnw.emberfin.ui.LandscapeTile
+import com.johnw.emberfin.ui.LocalSpoilerGuard
 import com.johnw.emberfin.ui.PosterTile
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinType
@@ -151,9 +152,10 @@ fun FolderScreen(
 @Composable
 fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseItemDto) -> Unit, top: Dp = 86.dp) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val spoilers = LocalSpoilerGuard.current
     GridContent(
         kind = vm.kind, title = vm.title, state = state, lastFocused = vm.lastFocused, onFocused = { vm.lastFocused = it },
-        art = { item, landscape -> if (landscape) ItemFormat.landscape(vm.session.api, item) else ItemFormat.poster(vm.session.api, item) },
+        art = { item, landscape -> if (landscape) spoilers.landscape(vm.session.api, item) else spoilers.poster(vm.session.api, item) },
         inMyList = vm::inMyList, onOpen = onOpen, onPlay = onPlay, top = top,
     )
 }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 import com.johnw.emberfin.ui.ItemFormat
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -43,12 +44,27 @@ data class DetailsState(
     /** Playable item IDs for a playlist (used for PlayerRoute.queue). */
     val playQueue: List<String> = emptyList(),
     val error: String? = null,
-)
+) {
+    /** Whether Shuffle has something to mix: a series with a regular season, or a list of two or more playable titles. */
+    val canShuffle: Boolean get() = when (title?.type) {
+        BaseItemKind.SERIES -> seasons.any { it.indexNumber != 0 }
+        BaseItemKind.BOX_SET, BaseItemKind.PLAYLIST -> ContainerPlayback.playable(children).size > 1
+        else -> false
+    }
+}
 
 internal object ContainerPlayback {
     fun playlistQueue(titleType: BaseItemKind, children: List<BaseItemDto>): List<String> =
-        if (titleType == BaseItemKind.PLAYLIST) children.filterNot { isContainerKind(it.type) }.map { it.id.toString() }
+        if (titleType == BaseItemKind.PLAYLIST) playable(children)
         else emptyList()
+
+    /** The ids of what can be played directly, in order (a series or season in the list can't). */
+    fun playable(children: List<BaseItemDto>): List<String> =
+        children.filterNot { isContainerKind(it.type) }.map { it.id.toString() }
+
+    /** Everything playable, each title once, in random order. */
+    fun shuffleQueue(children: List<BaseItemDto>, random: Random = Random.Default): List<String> =
+        playable(children).distinct().shuffled(random)
 
     fun pickTarget(children: List<BaseItemDto>): BaseItemDto? =
         children.firstOrNull { it.userData?.played != true } ?: children.firstOrNull()
@@ -174,6 +190,14 @@ class DetailsViewModel(
                 inMyList = title.userData?.isFavorite == true, thumbs = Thumbs.of(title.userData), error = null,
             )
         }
+    }
+
+    /** What Shuffle plays, in order: a series' episodes, or a collection's or playlist's titles. Empty when they can't load. */
+    suspend fun shuffleQueue(): List<String> {
+        val st = _state.value
+        val title = st.title ?: return emptyList()
+        if (title.type != BaseItemKind.SERIES) return ContainerPlayback.shuffleQueue(st.children)
+        return runCatchingCancellable { library.shuffledEpisodes(session, title.id) }.getOrDefault(emptyList()).map { it.id.toString() }
     }
 
     fun setThumbs(thumbs: Thumbs) {

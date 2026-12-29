@@ -60,6 +60,7 @@ import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.Dimens
 import com.johnw.emberfin.ui.ItemFormat
 import com.johnw.emberfin.ui.LandscapeTile
+import com.johnw.emberfin.ui.LocalSpoilerGuard
 import com.johnw.emberfin.ui.PosterTile
 import com.johnw.emberfin.ui.PersonTile
 import com.johnw.emberfin.ui.Art
@@ -284,6 +285,7 @@ private fun Results(
     modifier: Modifier,
 ) {
     val api = vm.session.api
+    val spoilers = LocalSpoilerGuard.current
     LazyVerticalGrid(
         columns = GridCells.Fixed(COLUMNS),
         contentPadding = PaddingValues(start = 28.dp, end = Dimens.ScreenPadding, top = 40.dp, bottom = 60.dp),
@@ -341,7 +343,7 @@ private fun Results(
             header("Episodes & videos")
             items(state.episodes, key = { "e" + it.id }, span = { GridItemSpan(2) }) { item ->
                 LandscapeTile(
-                    art = ItemFormat.landscape(api, item), title = ItemFormat.title(item),
+                    art = spoilers.landscape(api, item), title = ItemFormat.title(item),
                     subtitle = ItemFormat.tileLine(item), progress = ItemFormat.progress(item),
                     width = PosterWidth * 2 + Dimens.TileGap,
                     onClick = { open(item) },
