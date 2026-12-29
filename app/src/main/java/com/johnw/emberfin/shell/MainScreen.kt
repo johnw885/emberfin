@@ -351,7 +351,7 @@ private fun OfflineBanner(server: String, problem: ConnectionProblem?, onRetry: 
         Column(Modifier.widthIn(max = 640.dp)) {
             Text("Can't reach $server. Showing what's saved; retrying…", style = EmberfinType.bodyStrong, color = Emberfin.colors.onBackground)
             if (problem != null && problem != ConnectionProblem.UNKNOWN) {
-                Text(problem.message, style = EmberfinType.meta, color = Emberfin.colors.muted)
+                Text(problem.savedServerMessage, style = EmberfinType.meta, color = Emberfin.colors.muted)
             }
         }
         Spacer(Modifier.width(14.dp))

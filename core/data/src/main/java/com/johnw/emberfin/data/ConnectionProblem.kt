@@ -41,6 +41,13 @@ enum class ConnectionProblem(val message: String) {
     UNKNOWN("Can't connect to the server. Check the address and try again."),
     ;
 
+    /**
+     * [message] for a server that's already saved, whose address worked before: a name that can't be
+     * found then usually means the TV is offline, not that the name is misspelled.
+     */
+    val savedServerMessage: String
+        get() = if (this == NAME_NOT_FOUND) "This TV can't find the server. Check the TV's network connection, then try again." else message
+
     companion object {
         /**
          * The problem behind [error], from its whole cause chain (the SDK keeps the original
