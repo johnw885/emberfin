@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.isUnreachable
+import com.johnw.emberfin.home.loadError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
@@ -121,8 +122,7 @@ class SearchViewModel(private val library: LibraryRepository, val session: Activ
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = if (e.isUnreachable()) "Can't reach the server." else "Search failed (${e.message})."
-            _state.update { it.copy(loading = false, error = msg) }
+            _state.update { it.copy(loading = false, error = loadError(if (term == null) "suggestions" else "search results", e)) }
         }
     }
 

@@ -9,10 +9,12 @@ import androidx.media3.common.PlaybackException as Media3Error
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import com.johnw.emberfin.EmberfinApp
+import com.johnw.emberfin.data.ConnectionProblem
 import com.johnw.emberfin.data.isUnreachable
 import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.diagnostics.ErrorOutcome
 import com.johnw.emberfin.diagnostics.PlaybackErrorRecord
+import com.johnw.emberfin.home.loadError
 import com.johnw.emberfin.playback.AndroidDeviceCapabilities
 import com.johnw.emberfin.playback.AudioPlaybackMode
 import com.johnw.emberfin.playback.AudioTrackPolicy
@@ -46,6 +48,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.client.extensions.mediaSegmentApi
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -121,6 +124,18 @@ object PlayerErrorText {
         FallbackPolicy.isIoError(errorCode) -> "The stream from the server stopped ($codeName)."
         fallbackExhausted -> "This title won't play on this device, even in compatibility mode ($codeName)."
         else -> "Playback stopped unexpectedly ($codeName)."
+    }
+}
+
+/** The error panel's text when an item couldn't be loaded; connection problems say what [loadError] says. */
+internal fun playLoadError(e: Exception): String {
+    val status = (e as? InvalidStatusException)?.status
+    return when {
+        status == 401 -> "Your sign-in has expired."
+        status == 404 -> "This title is no longer on the server."
+        ConnectionProblem.of(e) == ConnectionProblem.UNKNOWN && !e.isUnreachable() ->
+            "Can't play this right now (${e.message ?: e.javaClass.simpleName})."
+        else -> loadError("this title", e)
     }
 }
 
@@ -282,7 +297,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             } catch (e: Exception) {
                 Log.e(TAG, "Can't play $itemId", e)
                 logError(PlaybackErrorRecord.LOAD_FAILED, e, plan = null, ErrorOutcome.SHOWN)
-                _state.update { it.copy(loading = false, error = errorMessage(e), segment = SegmentUi.None) }
+                _state.update { it.copy(loading = false, error = playLoadError(e), segment = SegmentUi.None) }
             }
         }
     }
@@ -531,13 +546,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private fun streamIsCurrent(plan: StreamPlan?): Boolean =
         !_state.value.loading && plan != null && plan.itemId == queue.current && plan.itemId == controller.plan?.itemId
 
-    private fun errorMessage(e: Exception): String = when {
-        e.isUnreachable() -> "Can't reach the server. Check that it's running, then try again."
-        e is org.jellyfin.sdk.api.client.exception.InvalidStatusException && e.status == 401 -> "Your sign-in has expired."
-        e is org.jellyfin.sdk.api.client.exception.InvalidStatusException && e.status == 404 -> "This title is no longer on the server."
-        else -> "Can't play this right now (${e.message ?: e.javaClass.simpleName})."
-    }
-
     /** Asks the server for a new stream of the same item at the current position. */
     private fun renegotiate(
         tier: PlaybackTier? = null,
@@ -586,7 +594,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                     it.copy(
                         selectedAudio = prevAudio,
                         selectedSubtitle = prevSubtitle,
-                        error = errorMessage(e),
+                        error = playLoadError(e),
                         segment = SegmentUi.None,
                     )
                 }

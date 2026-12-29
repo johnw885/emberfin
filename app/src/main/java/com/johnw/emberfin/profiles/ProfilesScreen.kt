@@ -129,6 +129,8 @@ internal suspend fun changeServer(sessions: SessionManager, servers: ServerRepos
 private sealed interface Prompt {
     /** The profile's PIN, then [then]. */
     data class Unlock(val account: Account, val then: () -> Unit) : Prompt
+    /** The profile's PIN can't be read (see [ProfileLock.unreadable]): only signing in again opens it. */
+    data class SignInAgain(val account: Account) : Prompt
     /** Kids mode and PIN options for a profile. */
     data class Options(val account: Account) : Prompt
     /** A new address for the profile's server. */
@@ -154,7 +156,12 @@ fun ProfilesScreen(onOpen: () -> Unit, onAdd: () -> Unit, vm: ProfilesViewModel 
     LaunchedEffect(list.isNotEmpty()) { runCatching { first.requestFocus() } }
 
     fun guarded(account: Account, then: () -> Unit) {
-        if (vm.lock(account).hasPin) prompt = Prompt.Unlock(account, then) else then()
+        val lock = vm.lock(account)
+        when {
+            lock.unreadable -> prompt = Prompt.SignInAgain(account)
+            lock.hasPin -> prompt = Prompt.Unlock(account, then)
+            else -> then()
+        }
     }
 
     Column(
@@ -219,6 +226,13 @@ fun ProfilesScreen(onOpen: () -> Unit, onAdd: () -> Unit, vm: ProfilesViewModel 
                     is PinGuard.Outcome.Wrong -> if (out.waitMs > 0) null else "Wrong PIN. Try again."
                 }
             },
+            onDismiss = { prompt = null },
+        )
+        is Prompt.SignInAgain -> ChoiceDialog(
+            title = "The saved PIN for ${p.account.userName.ifBlank { "this profile" }} can't be read. Sign in again to open it, then set a new PIN.",
+            options = listOf("Sign in again", "Cancel"),
+            selected = -1,
+            onPick = { i -> prompt = null; if (i == 0) onAdd() },
             onDismiss = { prompt = null },
         )
         is Prompt.Options -> {
