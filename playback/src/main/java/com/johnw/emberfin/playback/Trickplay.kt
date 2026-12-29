@@ -27,9 +27,16 @@ class Trickplay(val itemId: UUID, val mediaSourceId: String?, val info: Trickpla
         )
 
     companion object {
-        /** Picks the resolution closest to [preferredWidth] for [mediaSourceId] (or the item's first source). */
+        /**
+         * Picks the resolution closest to [preferredWidth] for [mediaSourceId]. Without an id it's the
+         * item's first version; with one never another version's, whose pictures would be at other times.
+         */
         fun from(item: BaseItemDto, mediaSourceId: String?, preferredWidth: Int = 320): Trickplay? {
-            val byWidth = item.trickplay?.let { map -> mediaSourceId?.let { map[it] } ?: map.values.firstOrNull() } ?: return null
+            val versions = item.trickplay ?: return null
+            val byWidth = (
+                if (mediaSourceId == null) versions.values.firstOrNull()
+                else versions.entries.firstOrNull { MediaVersions.sameId(it.key, mediaSourceId) }?.value
+                ) ?: return null
             val info = byWidth.values.minByOrNull { kotlin.math.abs(it.width - preferredWidth) } ?: return null
             if (info.width <= 0 || info.height <= 0 || info.thumbnailCount <= 0 || info.interval <= 0 || info.tileWidth <= 0 || info.tileHeight <= 0) return null
             return Trickplay(item.id, mediaSourceId, info)

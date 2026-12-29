@@ -36,7 +36,8 @@ object TrackMapper {
         return embeddedOrdinal(plan.streams, MediaStreamType.AUDIO, index)?.let { TrackTarget.Embedded(it) } ?: TrackTarget.Renegotiate
     }
 
-    fun subtitle(plan: StreamPlan, index: Int?): TrackTarget {
+    /** [burnInStyled]: ASS/SSA inside the file is for the server to burn in ([PlaybackSettings.burnInStyledSubtitles]). */
+    fun subtitle(plan: StreamPlan, index: Int?, burnInStyled: Boolean = false): TrackTarget {
         // A burned-in subtitle is part of the picture: any other choice, Off included, needs a new stream.
         plan.burnedSubtitleIndex?.let { burned -> return if (index == burned) TrackTarget.BurnedIn else TrackTarget.Renegotiate }
         if (index == null || index < 0) return TrackTarget.Off
@@ -44,7 +45,7 @@ object TrackMapper {
         val stream = plan.streams.firstOrNull { it.index == index } ?: return TrackTarget.Renegotiate
         // In an HLS stream only side-loaded subtitles exist; an embedded or burned-in one needs a new stream.
         if (plan.isTranscoding || stream.isExternal) return TrackTarget.Renegotiate
-        if (stream.codec?.lowercase() !in DeviceProfileBuilder.EMBEDDED_SUBTITLES) return TrackTarget.Renegotiate
+        if (stream.codec?.lowercase() !in DeviceProfileBuilder.embeddedSubtitles(burnInStyled)) return TrackTarget.Renegotiate
         return embeddedOrdinal(plan.streams, MediaStreamType.SUBTITLE, index)?.let { TrackTarget.Embedded(it) } ?: TrackTarget.Renegotiate
     }
 

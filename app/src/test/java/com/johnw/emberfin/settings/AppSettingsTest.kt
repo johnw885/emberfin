@@ -34,6 +34,8 @@ class AppSettingsTest {
             subtitleBackground = false,
             billboardTrailers = false,
             seasonalRows = false,
+            audioDelayMs = -120,
+            burnInStyledSubtitles = true,
         )
         val p = mutablePreferencesOf()
         AppSettings.write(p, s)
@@ -183,6 +185,23 @@ class AppSettingsTest {
         assertTrue(AppSettings.Keys.SEASONAL_ROWS in AppSettings.Keys.PROFILE)
         AppSettings.clearProfile(p, "srv/alice")
         assertTrue(AppSettings.read(p, "srv/alice").seasonalRows)
+    }
+
+    @Test fun `audio delay belongs to the TV and is kept within its limits`() {
+        val p = mutablePreferencesOf()
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").copy(audioDelayMs = 150), "srv/alice")
+        assertEquals(150, AppSettings.read(p, "srv/bob").audioDelayMs)
+        assertEquals(150, AppSettings.read(p, "srv/bob").playback().audioDelayMs)
+        assertEquals(500, AppSettings.read(mutablePreferencesOf(AppSettings.Keys.AUDIO_DELAY to 9_999)).audioDelayMs)
+    }
+
+    @Test fun `burning in styled subtitles is off by default and per profile`() {
+        val p = mutablePreferencesOf()
+        assertFalse(AppSettings.read(p, "srv/alice").burnInStyledSubtitles)
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").copy(burnInStyledSubtitles = true), "srv/alice")
+        assertTrue(AppSettings.read(p, "srv/alice").playback().burnInStyledSubtitles)
+        assertFalse(AppSettings.read(p, "srv/bob").burnInStyledSubtitles)
+        assertTrue(AppSettings.Keys.BURN_IN_STYLED_SUBTITLES in AppSettings.Keys.PROFILE)
     }
 
     @Test fun `segment actions are per profile`() {

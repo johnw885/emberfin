@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
@@ -34,6 +35,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.session.MediaSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -119,8 +121,37 @@ class PlaybackController(
             runCatching { androidx.media3.decoder.ffmpeg.FfmpegLibrary.isAvailable() }.getOrDefault(false),
     )
 
+    /** How much later the sound plays than the picture; negative = earlier. Works at once. */
+    @Volatile var audioDelayMs: Int = TimingRange.AUDIO_DELAY.clean(settings.audioDelayMs)
+        set(value) { field = TimingRange.AUDIO_DELAY.clean(value) }
+
+    /** How much later subtitles show than the file says; negative = earlier. */
+    @Volatile var subtitleOffsetMs: Int = 0
+        private set
+    private var subtitleRefresh: Job? = null
+
+    private val burnInStyledSubtitles = settings.burnInStyledSubtitles
+
     private val renderersFactory = object : DefaultRenderersFactory(context) {
+        override fun buildTextRenderers(
+            context: Context,
+            output: TextOutput,
+            outputLooper: Looper,
+            extensionRendererMode: Int,
+            out: ArrayList<Renderer>,
+        ) {
+            val built = ArrayList<Renderer>()
+            super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, built)
+            built.mapTo(out) { OffsetTextRenderer(it) { subtitleOffsetMs } }
+        }
+
         override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioOutputPlaybackParams: Boolean,
+        ): AudioSink = DelayedAudioSink(outputSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)) { audioDelayMs }
+
+        private fun outputSink(
             context: Context,
             enableFloatOutput: Boolean,
             enableAudioOutputPlaybackParams: Boolean,
@@ -409,6 +440,7 @@ class PlaybackController(
     fun load(plan: StreamPlan, startMs: Long, title: String, subtitle: String? = null, playWhenReady: Boolean = true) {
         endDisplayHold(resume = false)
         finishReporting(failed = false)
+        subtitleRefresh?.cancel()
         this.plan = plan
         dvBaseLayerOnly = DolbyVisionPolicy.decodeBaseLayerOnly(plan)
         audioIndex = plan.audioStreamIndex
@@ -475,7 +507,7 @@ class PlaybackController(
     /** Switches subtitles (null = off). False = needs a new stream (burn-in or HLS). */
     fun selectSubtitle(index: Int?): Boolean {
         val current = plan ?: return false
-        if (TrackMapper.subtitle(current, index) is TrackTarget.Renegotiate) return false
+        if (TrackMapper.subtitle(current, index, burnInStyledSubtitles) is TrackTarget.Renegotiate) return false
         if (!applySubtitle(index)) return false
         subtitleIndex = index
         reportProgressNow()
@@ -501,7 +533,7 @@ class PlaybackController(
     private fun applySubtitle(index: Int?): Boolean {
         val current = plan ?: return false
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-        val group = when (val target = TrackMapper.subtitle(current, index)) {
+        val group = when (val target = TrackMapper.subtitle(current, index, burnInStyledSubtitles)) {
             TrackTarget.Off, TrackTarget.BurnedIn -> null
             is TrackTarget.SideLoaded -> groups.firstOrNull { g -> g.getTrackFormat(0).id?.endsWith(target.id) == true }
             is TrackTarget.Embedded -> {
@@ -577,6 +609,31 @@ class PlaybackController(
         player.seekTo(positionMs.coerceIn(0, duration))
     }
 
+    /**
+     * Shows subtitles [offsetMs] later (negative: earlier). Later also needs lines that were already
+     * dropped, so once the presses stop the player seeks to where it is, which reads them again.
+     */
+    fun setSubtitleOffset(offsetMs: Int) {
+        val offset = TimingRange.SUBTITLE_OFFSET.clean(offsetMs)
+        val later = offset > subtitleOffsetMs
+        subtitleOffsetMs = offset
+        if (!later) return
+        subtitleRefresh?.cancel()
+        subtitleRefresh = main.launch {
+            delay(SUBTITLE_REFRESH_MS)
+            val showing = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING
+            if (!showing || subtitleIndex == null || plan?.burnedSubtitleIndex != null) return@launch
+            // The sound restarts at the seek position, so go to where the sound is, not the picture.
+            seekTo(player.currentPosition - audioDelayMs.coerceAtLeast(0))
+        }
+    }
+
+    /** Another title comes next: its subtitles start on time. */
+    fun resetSubtitleOffset() {
+        subtitleRefresh?.cancel()
+        subtitleOffsetMs = 0
+    }
+
     private fun onStarted() {
         started = true
         val r = reporter ?: return
@@ -636,6 +693,8 @@ class PlaybackController(
 
     private companion object {
         const val TAG = "PlaybackController"
+        /** Presses on the subtitle timing control closer together than this count as one change. */
+        const val SUBTITLE_REFRESH_MS = 400L
         var sessionCounter = 0
         val NEXT_PREVIOUS_COMMANDS = intArrayOf(
             Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
