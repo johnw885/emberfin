@@ -67,6 +67,10 @@ data class PlaybackSettings(
     val ffmpegAudioEnabled: Boolean = true,
     /** MANUAL: codecs whose passthrough failed while playing, decoded instead. Kept by the player, never saved. */
     val failedPassthrough: Set<String> = emptySet(),
+    /** How much later the sound plays than the picture; negative = earlier (see [TimingRange.AUDIO_DELAY]). */
+    val audioDelayMs: Int = 0,
+    /** ASS/SSA subtitles are drawn into the picture by the server, with all their styling. */
+    val burnInStyledSubtitles: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_MAX_BITRATE = 120_000_000

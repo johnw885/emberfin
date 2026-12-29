@@ -228,6 +228,14 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     vm.update { it.copy(subtitleBackground = !it.subtitleBackground) }
                 }
             }
+            item {
+                SettingRow(
+                    "Burn in styled (ASS) subtitles", onOff(s.burnInStyledSubtitles),
+                    hint = "The server must convert the video: HDR can be lost and 4K can stutter",
+                ) {
+                    vm.update { it.copy(burnInStyledSubtitles = !it.burnInStyledSubtitles) }
+                }
+            }
 
             item {
                 SettingRow("Play trailers on the billboard", onOff(s.billboardTrailers), hint = "Muted, after a few seconds on a title") {

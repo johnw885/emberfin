@@ -49,6 +49,10 @@ object ImageUrls {
         return parentBackdrop(api, item, width)
     }
 
+    /** The still of chapter [index] (with its image [tag]) of [itemId]. */
+    fun chapter(api: ApiClient, itemId: UUID, index: Int, tag: String, width: Int = Width.LANDSCAPE): ImageRef =
+        ImageRef(url(api, itemId, ImageType.CHAPTER, tag, width, index), blurHash = null)
+
     /** Whether [landscape] would return art that already shows the title (a Thumb usually does). */
     fun landscapeHasTitle(item: BaseItemDto): Boolean =
         item.imageTags?.containsKey(ImageType.THUMB) == true || item.parentThumbImageTag != null

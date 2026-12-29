@@ -34,6 +34,8 @@ class DeviceProfileBuilder(
     private val outputMode: AudioOutputMode = AudioOutputMode.AUTO,
     private val passthroughCodecs: PassthroughCodecs = PassthroughCodecs(),
     private val ffmpegEnabled: Boolean = true,
+    /** Leaves ASS/SSA out of the subtitle formats, so the server burns them in. */
+    private val burnInStyledSubtitles: Boolean = false,
 ) {
     fun build(maxBitrate: Int, hlsContainer: String = DEFAULT_HLS_CONTAINER): DeviceProfile {
         val videoCodecs = VIDEO_ORDER.filter { c -> caps.videoDecoders.any { it.codec == c } }
@@ -213,8 +215,8 @@ class DeviceProfileBuilder(
     }
 
     private fun subtitleProfiles(): List<SubtitleProfile> =
-        EMBEDDED_SUBTITLES.map { SubtitleProfile(format = it, method = SubtitleDeliveryMethod.EMBED, didlMode = null, language = null, container = null) } +
-            EXTERNAL_SUBTITLES.map { SubtitleProfile(format = it, method = SubtitleDeliveryMethod.EXTERNAL, didlMode = null, language = null, container = null) }
+        embeddedSubtitles(burnInStyledSubtitles).map { SubtitleProfile(format = it, method = SubtitleDeliveryMethod.EMBED, didlMode = null, language = null, container = null) } +
+            externalSubtitles(burnInStyledSubtitles).map { SubtitleProfile(format = it, method = SubtitleDeliveryMethod.EXTERNAL, didlMode = null, language = null, container = null) }
 
     private fun cond(type: ProfileConditionType, property: ProfileConditionValue, value: String) =
         ProfileCondition(condition = type, property = property, value = value, isRequired = false)
@@ -236,6 +238,17 @@ class DeviceProfileBuilder(
         /** Text formats fetched as separate files. */
         val EXTERNAL_SUBTITLES = listOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt")
 
+        /** Formats with their own fonts, positions and effects, which only the server can draw in full. */
+        private val STYLED_SUBTITLES = setOf("ass", "ssa")
+
+        fun isStyledSubtitle(codec: String?): Boolean = codec?.lowercase() in STYLED_SUBTITLES
+
+        fun embeddedSubtitles(burnInStyled: Boolean): List<String> =
+            if (burnInStyled) EMBEDDED_SUBTITLES - STYLED_SUBTITLES else EMBEDDED_SUBTITLES
+
+        fun externalSubtitles(burnInStyled: Boolean): List<String> =
+            if (burnInStyled) EXTERNAL_SUBTITLES - STYLED_SUBTITLES else EXTERNAL_SUBTITLES
+
         fun from(
             caps: DeviceCapabilities,
             settings: PlaybackSettings,
@@ -246,6 +259,7 @@ class DeviceProfileBuilder(
             outputMode = settings.audioOutputMode,
             passthroughCodecs = settings.passthroughCodecs,
             ffmpegEnabled = ffmpegAvailable,
+            burnInStyledSubtitles = settings.burnInStyledSubtitles,
         )
     }
 }
