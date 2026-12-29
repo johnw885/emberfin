@@ -79,11 +79,49 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.model.api.BaseItemDto
 
-enum class RowStyle { Landscape, Poster }
+enum class RowStyle {
+    Landscape, Poster;
+
+    companion object {
+        fun fromName(name: String): RowStyle = entries.firstOrNull { it.name == name } ?: Poster
+    }
+}
 
 /** A row of tiles. A null [title] is a grid line (the "All" grid under the rows). */
 @Immutable
 data class RowUi(val key: String, val title: String?, val style: RowStyle, val items: List<BaseItemDto>)
+
+/** Computes the LazyColumn index for [rowKey] across [rows] and [gridRows] (accounting for optional [gridHeader]). */
+internal fun findRowListIndex(rows: List<RowUi>, gridRows: List<RowUi>, hasGridHeader: Boolean, rowKey: String?): Int {
+    if (rowKey == null) return -1
+    val inRows = rows.indexOfFirst { it.key == rowKey }
+    if (inRows >= 0) return inRows
+    val inGrid = gridRows.indexOfFirst { it.key == rowKey }
+    if (inGrid < 0) return -1
+    return rows.size + (if (hasGridHeader) 1 else 0) + inGrid
+}
+
+/** Produces unique LazyRow keys for [items], keeping the first occurrence as its id and disambiguating duplicates. */
+internal fun uniqueItemKeys(items: List<BaseItemDto>): List<String> {
+    val counts = HashMap<String, Int>(items.size)
+    return items.map { item ->
+        val id = item.id.toString()
+        val n = (counts[id] ?: 0) + 1
+        counts[id] = n
+        if (n == 1) id else "$id#$n"
+    }
+}
+
+/** Produces unique LazyColumn keys for [rows], disambiguating any duplicate row keys. */
+internal fun uniqueRowKeys(rows: List<RowUi>, prefix: String = ""): List<String> {
+    val counts = HashMap<String, Int>(rows.size)
+    return rows.map { row ->
+        val base = "$prefix${row.key}"
+        val n = (counts[base] ?: 0) + 1
+        counts[base] = n
+        if (n == 1) base else "$base#$n"
+    }
+}
 
 /** Where focus was, so it comes back to the same tile after Details or Player. Kept in the screen's ViewModel. */
 @Stable
@@ -104,7 +142,7 @@ val LocalAutoFocus = staticCompositionLocalOf<() -> Boolean> { { true } }
 
 
 /** Height of the top area (nav + hero). The rows live below it. */
-val HeroHeight = 318.dp
+val HeroHeight = 330.dp
 
 /** Callbacks shared by every browse screen. */
 @Immutable
@@ -184,35 +222,43 @@ fun BrowseLayout(
     val rowsFocus = remember { RowsFocusWatch() }
     LaunchedEffect(rows, gridRows) {
         if (!focus.inRows || rowsFocus.focused || !rowsFocus.lostRecently()) return@LaunchedEffect
-        val rowIndex = rows.indexOfFirst { it.key == focus.rowKey }
+        val rowIndex = findRowListIndex(rows, gridRows, gridHeader != null, focus.rowKey)
         if (rowIndex >= 0) listState.scrollToItem(rowIndex)
         delay(48)
         runCatching { restoreRequester.requestFocus(FocusDirection.Enter) }
     }
     // Restore focus on (re)entry: the tile we left from, or the billboard.
     val autoFocus = LocalAutoFocus.current
-    LaunchedEffect(billboard != null, rows.isNotEmpty()) {
-        if (!autoFocus()) return@LaunchedEffect
+    LaunchedEffect(billboard != null, rows.isNotEmpty(), gridRows.isNotEmpty()) {
+        if (!autoFocus() || rowsFocus.focused || hasHeroFocus.value) return@LaunchedEffect
         fun tryFocus(r: FocusRequester) = runCatching { r.requestFocus(FocusDirection.Enter) }.getOrDefault(false)
-        if (focus.inRows && focus.itemId != null && rows.isNotEmpty()) {
+        val hasContent = rows.isNotEmpty() || gridRows.isNotEmpty()
+        if (focus.inRows && focus.itemId != null && hasContent) {
             // Bring the remembered row on screen (rows may have refreshed and reordered), let the
             // row scroll its tile into view, then focus it.
-            val rowIndex = rows.indexOfFirst { it.key == focus.rowKey }
-            if (rowIndex >= 0) listState.scrollToItem(rowIndex)
-            delay(48)
-            if (tryFocus(restoreRequester)) return@LaunchedEffect
-            // The tile is gone (e.g. finished watching): start again from the billboard.
-            focus.inRows = false
+            val rowIndex = findRowListIndex(rows, gridRows, gridHeader != null, focus.rowKey)
+            if (rowIndex >= 0) {
+                listState.scrollToItem(rowIndex)
+                delay(48)
+                if (tryFocus(restoreRequester)) return@LaunchedEffect
+                // The tile is gone (e.g. finished watching): start again from the billboard.
+                focus.inRows = false
+            } else if (focus.rowKey?.startsWith("grid/") == true && gridRows.isEmpty()) {
+                // Grid pages haven't arrived yet; keep waiting instead of yanking focus to the billboard.
+                return@LaunchedEffect
+            } else {
+                focus.inRows = false
+            }
         }
         if (billboard != null) tryFocus(playRequester)
-        else if (rows.isNotEmpty()) tryFocus(restoreRequester)
+        else if (hasContent) tryFocus(restoreRequester)
     }
 
     Box(modifier.fillMaxSize()) {
         HeroBackdrop(api, heroState, focus, billboard, details, trailerUrl, hasHeroFocus = hasHeroFocus)
         HeroScrims()
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().height(HeroHeight).padding(start = Dimens.ScreenPadding, top = 64.dp).onFocusChanged { hasHeroFocus.value = it.hasFocus }) {
+            Box(Modifier.fillMaxWidth().height(HeroHeight).padding(start = Dimens.ScreenPadding, top = 76.dp).onFocusChanged { hasHeroFocus.value = it.hasFocus }) {
                 HeroArea(
                     api, heroState, focus, billboard, details, inMyList, actions, playRequester, emptyText,
                     onButtonFocused = {
@@ -223,6 +269,8 @@ fun BrowseLayout(
                     },
                 )
             }
+            val rowKeys = remember(rows) { uniqueRowKeys(rows) }
+            val gridRowKeys = remember(gridRows) { uniqueRowKeys(gridRows, prefix = "grid:") }
             CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
                 LazyColumn(
                     state = listState,
@@ -263,14 +311,14 @@ fun BrowseLayout(
                             onClick = actions.open,
                         )
                     }
-                    itemsIndexed(rows, key = { _, r -> r.key }, contentType = { _, r -> r.style }) { i, row -> rowItem(row, -1, i) }
+                    itemsIndexed(rows, key = { i, _ -> rowKeys[i] }, contentType = { _, r -> r.style }) { i, row -> rowItem(row, -1, i) }
                     if (gridHeader != null) {
                         item(key = "grid-header") {
                             Box(Modifier.onFocusChanged { if (it.hasFocus) scope.pivotTo(listState, rows.size) }) { gridHeader() }
                         }
                     }
                     val gridStart = rows.size + if (gridHeader != null) 1 else 0
-                    itemsIndexed(gridRows, key = { _, r -> r.key }, contentType = { _, r -> r.style }) { i, row -> rowItem(row, i, gridStart + i) }
+                    itemsIndexed(gridRows, key = { i, _ -> gridRowKeys[i] }, contentType = { _, r -> r.style }) { i, row -> rowItem(row, i, gridStart + i) }
                 }
             }
         }
@@ -392,13 +440,14 @@ private fun ContentRow(
             if (restoreRequester == null) return@LaunchedEffect
             rowState.scrollToItem(restoreAt)
         }
+            val itemKeys = remember(row.items) { uniqueItemKeys(row.items) }
             LazyRow(
                 state = rowState,
                 modifier = Modifier.focusRestorer().stopHorizontalExit(),
                 contentPadding = Dimens.RowPadding,
                 horizontalArrangement = Arrangement.spacedBy(Dimens.TileGap),
             ) {
-                itemsIndexed(row.items, key = { _, it -> it.id.toString() }) { index, item ->
+                itemsIndexed(row.items, key = { i, _ -> itemKeys[i] }) { index, item ->
                     val restore = restoreRequester != null && index == restoreAt
                     val m = if (restore) Modifier.focusRequester(restoreRequester!!) else Modifier
                     when (row.style) {

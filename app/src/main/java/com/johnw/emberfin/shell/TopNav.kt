@@ -29,7 +29,7 @@ import com.johnw.emberfin.ui.EmberfinIcons
 import com.johnw.emberfin.ui.Wordmark
 
 /** The top-level tabs. Search and Settings open their own screens. */
-enum class Tab(val label: String) { Home("Home"), Shows("Shows"), Movies("Movies"), MyList("My List"), HomeVideos("Home Videos") }
+enum class Tab(val label: String) { Home("Home"), Shows("Shows"), Movies("Movies"), MyList("My List"), HomeVideos("Home Videos"), MusicVideos("Music Videos") }
 
 /**
  * Netflix-style top bar: wordmark, tabs, then search, profile avatar and settings on the right.
@@ -54,7 +54,7 @@ fun TopNav(
         modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.75f), 0.6f to Color.Black.copy(alpha = 0.35f), 1f to Color.Transparent))
-            .padding(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding - 8.dp, top = 14.dp, bottom = 18.dp)
+            .padding(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding - 8.dp, top = 28.dp, bottom = 18.dp)
             .focusRestorer(),
         verticalAlignment = Alignment.CenterVertically,
     ) {

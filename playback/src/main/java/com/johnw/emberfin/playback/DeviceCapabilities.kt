@@ -16,12 +16,14 @@ data class VideoDecoder(
     val maxHeight: Int,
 )
 
-/** What this device can play, read once from Android (see `AndroidDeviceCapabilities`). Plain data so tests can fake it. */
+/** What this device can play, read from Android (see `AndroidDeviceCapabilities`). Plain data so tests can fake it. */
 data class DeviceCapabilities(
     val videoDecoders: List<VideoDecoder>,
     val hdr: Set<HdrFormat>,
-    /** Jellyfin audio codec names that can be decoded or passed through. */
+    /** Jellyfin audio codec names that can be decoded or passed through natively by Android. */
     val audioCodecs: Set<String>,
     val maxAudioChannels: Int,
     val atmosPassthrough: Boolean,
+    /** Bitstream codecs the connected audio sink reports support for passing through directly. */
+    val passthroughCodecs: Set<String> = emptySet(),
 )

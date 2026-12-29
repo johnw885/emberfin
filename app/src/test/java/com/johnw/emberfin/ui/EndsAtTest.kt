@@ -5,6 +5,7 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.UserItemDataDto
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.ZoneId
@@ -17,7 +18,9 @@ class EndsAtTest {
 
     @Test fun twelveHourClock() {
         val left = (1 * 60 + 42) * 60_000L
-        assertEquals("Ends at 10:42 PM", EndsAt.label(now, left, is24Hour = false, zone = zone, locale = Locale.US))
+        val label = EndsAt.label(now, left, is24Hour = false, zone = zone, locale = Locale.US)
+        assertEquals("Ends at 10:42 PM", label)
+        assertFalse(label.contains('\u202F'))
     }
 
     @Test fun twentyFourHourClockAndPastMidnight() {

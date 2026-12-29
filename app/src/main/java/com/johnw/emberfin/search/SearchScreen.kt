@@ -26,10 +26,13 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -41,14 +44,17 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.johnw.emberfin.nav.AppNavigator
+import com.johnw.emberfin.profiles.TvTextField
 import com.johnw.emberfin.shell.openItem
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.Dimens
@@ -91,6 +97,7 @@ fun SearchScreen(nav: AppNavigator, initialQuery: String? = null, vm: SearchView
 
     val firstKey = remember { FocusRequester() }
     val restore = remember { FocusRequester() }
+    var showIme by remember { mutableStateOf(false) }
     val open: (BaseItemDto) -> Unit = { item ->
         vm.lastResult = item.id.toString()
         openItem(nav, item)
@@ -114,14 +121,16 @@ fun SearchScreen(nav: AppNavigator, initialQuery: String? = null, vm: SearchView
             .fillMaxSize()
             .background(Emberfin.colors.background)
             .onPreviewKeyEvent { ev ->
+                if (showIme) return@onPreviewKeyEvent false
                 // A hardware keyboard (or `adb shell input text`) types straight into the query.
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val native = ev.nativeKeyEvent
+                val ch = native.unicodeChar
                 when {
                     native.keyCode == AndroidKey.KEYCODE_DEL -> { vm.press(SearchKey.Delete); true }
                     native.keyCode == AndroidKey.KEYCODE_SPACE -> { vm.press(SearchKey.Space); true }
-                    native.unicodeChar.toChar().isLetterOrDigit() -> {
-                        vm.press(SearchKey.Char(native.unicodeChar.toChar().lowercaseChar())); true
+                    ch != 0 && !Character.isISOControl(ch) -> {
+                        vm.press(SearchKey.Char(ch.toChar().lowercaseChar())); true
                     }
                     else -> false
                 }
@@ -132,10 +141,18 @@ fun SearchScreen(nav: AppNavigator, initialQuery: String? = null, vm: SearchView
             canSpeak = canSpeak,
             onKey = vm::press,
             onMic = { runCatching { voice.launch(speech) } },
+            onSystemKeyboard = { showIme = true },
             firstKey = firstKey,
             modifier = Modifier.width(300.dp).fillMaxHeight().padding(start = Dimens.ScreenPadding, top = 40.dp),
         )
         Results(state, vm, open, openPerson, restore, Modifier.weight(1f).fillMaxHeight())
+    }
+    if (showIme) {
+        SystemKeyboardDialog(
+            initial = state.query,
+            onSubmit = { vm.setQuery(it); showIme = false },
+            onDismiss = { showIme = false },
+        )
     }
 }
 
@@ -145,6 +162,7 @@ private fun Keyboard(
     canSpeak: Boolean,
     onKey: (SearchKey) -> Unit,
     onMic: () -> Unit,
+    onSystemKeyboard: () -> Unit,
     firstKey: FocusRequester,
     modifier: Modifier,
 ) {
@@ -180,9 +198,46 @@ private fun Keyboard(
             }
             Spacer(Modifier.height(KeyGap))
         }
+        Spacer(Modifier.height(4.dp))
+        KeyButton(text = "System keyboard", width = KeySize * 6 + KeyGap * 5, onClick = onSystemKeyboard)
         if (query.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(KeyGap))
             KeyButton(text = "Clear", width = KeySize * 6 + KeyGap * 5, onClick = { onKey(SearchKey.Clear) })
+        }
+    }
+}
+
+@Composable
+private fun SystemKeyboardDialog(
+    initial: String,
+    onSubmit: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val textState = rememberTextFieldState(initial)
+    val fieldFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() }.getOrNull() }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .background(Emberfin.colors.surface, RoundedCornerShape(10.dp))
+                .padding(24.dp),
+        ) {
+            Text("Search with system keyboard", style = EmberfinType.title, color = Emberfin.colors.onBackground)
+            Spacer(Modifier.height(6.dp))
+            Text("Supports accents, symbols and non-Latin characters", style = EmberfinType.meta, color = Emberfin.colors.muted)
+            Spacer(Modifier.height(14.dp))
+            TvTextField(
+                state = textState,
+                placeholder = "Title, actor, or genre",
+                modifier = Modifier.focusRequester(fieldFocus),
+                imeAction = ImeAction.Search,
+                onDone = { onSubmit(textState.text.toString()) },
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionButton("Search", primary = true, onClick = { onSubmit(textState.text.toString()) })
+                ActionButton("Cancel", onClick = onDismiss)
+            }
         }
     }
 }

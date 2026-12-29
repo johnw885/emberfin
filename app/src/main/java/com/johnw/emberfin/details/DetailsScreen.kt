@@ -52,8 +52,8 @@ import com.johnw.emberfin.browse.pivotTo
 import com.johnw.emberfin.browse.stopHorizontalExit
 import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.nav.AppNavigator
-import com.johnw.emberfin.playback.AudioTrackPolicy
 import com.johnw.emberfin.player.PlayerArgs
+import com.johnw.emberfin.shell.isContainerKind
 import com.johnw.emberfin.ui.EndsAt
 import com.johnw.emberfin.ui.is24HourClock
 import com.johnw.emberfin.ui.rememberMinuteClock
@@ -92,6 +92,9 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
     val api = vm.session.api
     val listState = rememberLazyListState()
     val restore = remember { FocusRequester() }
+    val playItem: (String, Long, List<String>) -> Unit = remember(nav) {
+        { id, startMs, queue -> nav.play(id, startMs, queue) }
+    }
 
     BackHandler { nav.back() }
     // Back from the player (progress, Next Up), or the title changed on another client.
@@ -120,26 +123,26 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
         // Sections snap to the top when focus enters them (see NoAutoScroll in BrowseLayout).
         fun Modifier.section(index: Int): Modifier = onFocusChanged { if (it.hasFocus) scope.pivotTo(listState, index) }
         // Episodes, collection items and More Like This get the long-press menu too.
-        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = { com.johnw.emberfin.shell.openItem(nav, it) }, onChanged = vm::load) {
+        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = { com.johnw.emberfin.shell.openItem(nav, it) }, onChanged = vm::load, loaded = { vm.loaded }) {
         CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 240.dp)) {
                 var index = 0
                 val headerIndex = index++
-                item(key = "header") { Header(vm, state, title, nav, Modifier.section(headerIndex)) { key -> Modifier.track(key) } }
+                item(key = "header") { Header(vm, state, title, nav, playItem, Modifier.section(headerIndex)) { key -> Modifier.track(key) } }
 
                 if (state.seasons.isNotEmpty()) {
                     val i = index++
                     item(key = "episodes") {
                         Section("Episodes", Modifier.section(i)) {
                             if (state.seasons.size > 1) {
-                                PivotRow(state.seasons, key = { it.id.toString() }, gap = 4.dp, padding = PaddingValues(horizontal = Dimens.ScreenPadding)) { n, season, m ->
+                                PivotRow(state.seasons, key = { _, s -> s.id.toString() }, gap = 4.dp, padding = PaddingValues(horizontal = Dimens.ScreenPadding)) { n, season, m ->
                                     NavItem(
                                         season.name ?: "Season ${n + 1}", selected = n == state.seasonIndex,
                                         onClick = { vm.selectSeason(n) }, onFocus = { vm.selectSeason(n) }, modifier = m,
                                     )
                                 }
                             }
-                            PivotRow(state.episodes, key = { it.id.toString() }) { _, ep, m ->
+                            PivotRow(state.episodes, key = { _, ep -> ep.id.toString() }) { _, ep, m ->
                                 EpisodeTile(
                                     art = ItemFormat.landscape(api, ep),
                                     title = listOfNotNull(ep.indexNumber?.let { "$it." }, ep.name).joinToString(" "),
@@ -148,7 +151,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                     progress = ItemFormat.progress(ep),
                                     played = ItemFormat.played(ep),
                                     onLongClick = com.johnw.emberfin.browse.itemMenuAction(ep),
-                                    onClick = { nav.play(ep.id.toString()) },
+                                    onClick = { playItem(ep.id.toString(), PlayerArgs.RESUME, emptyList()) },
                                     modifier = m.track("ep:${ep.id}"),
                                 )
                             }
@@ -161,12 +164,12 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                     val label = if (title.type == BaseItemKind.PLAYLIST) "In this playlist" else "In this collection"
                     item(key = "children") {
                         Section(label, Modifier.section(i)) {
-                            PivotRow(state.children, key = { it.id.toString() }) { _, c, m ->
+                            PivotRow(state.children, key = { idx, c -> c.playlistItemId ?: "${c.id}-$idx" }) { idx, c, m ->
                                 PosterTile(
                                     art = ItemFormat.poster(api, c), title = ItemFormat.title(c),
                                     progress = ItemFormat.progress(c), played = ItemFormat.played(c),
                                     onLongClick = com.johnw.emberfin.browse.itemMenuAction(c),
-                                    onClick = { com.johnw.emberfin.shell.openItem(nav, c) }, modifier = m.track("child:${c.id}"),
+                                    onClick = { com.johnw.emberfin.shell.openItem(nav, c) }, modifier = m.track("child:${c.playlistItemId ?: "${c.id}-$idx"}"),
                                 )
                             }
                         }
@@ -177,7 +180,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                     val i = index++
                     item(key = "similar") {
                         Section("More Like This", Modifier.section(i)) {
-                            PivotRow(state.similar, key = { it.id.toString() }) { _, s, m ->
+                            PivotRow(state.similar, key = { _, s -> s.id.toString() }) { _, s, m ->
                                 PosterTile(
                                     art = ItemFormat.poster(api, s), title = ItemFormat.title(s), played = ItemFormat.played(s),
                                     onLongClick = com.johnw.emberfin.browse.itemMenuAction(s),
@@ -194,7 +197,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                     val i = index++
                     item(key = "cast") {
                         Section("Cast & Crew", Modifier.section(i)) {
-                            PivotRow(people, key = { it.id.toString() }) { _, p, m ->
+                            PivotRow(people, key = { _, p -> p.id.toString() }) { _, p, m ->
                                 PersonTile(
                                     art = ImageUrls.person(api, p)?.let { Art(it.url, it.blurHash) },
                                     name = p.name.orEmpty(),
@@ -236,7 +239,7 @@ private fun ScrolledDim(listState: LazyListState) {
 @Composable
 private fun <T> PivotRow(
     items: List<T>,
-    key: (T) -> Any,
+    key: (Int, T) -> Any,
     gap: androidx.compose.ui.unit.Dp = Dimens.TileGap,
     padding: PaddingValues = Dimens.RowPadding,
     content: @Composable (Int, T, Modifier) -> Unit,
@@ -249,7 +252,7 @@ private fun <T> PivotRow(
         horizontalArrangement = Arrangement.spacedBy(gap),
         modifier = Modifier.focusRestorer().stopHorizontalExit(),
     ) {
-        itemsIndexed(items, key = { _, it -> key(it) }) { i, item ->
+        itemsIndexed(items, key = { i, it -> key(i, it) }) { i, item ->
             content(i, item, Modifier.onFocusChanged { if (it.isFocused || it.hasFocus) scope.pivotTo(state, i) })
         }
     }
@@ -261,6 +264,7 @@ private fun Header(
     state: DetailsState,
     title: BaseItemDto,
     nav: AppNavigator,
+    playItem: (String, Long, List<String>) -> Unit,
     modifier: Modifier,
     track: (String) -> Modifier,
 ) {
@@ -294,18 +298,24 @@ private fun Header(
         }
         Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.stopHorizontalExit()) {
+            val targetIsContainer = target != null && isContainerKind(target.type)
             val resumeAt = target?.userData?.playbackPositionTicks ?: 0
-            val resume = resumeAt > 0 && ItemFormat.progress(target!!) != null
+            val resume = !targetIsContainer && resumeAt > 0 && ItemFormat.progress(target!!) != null
             ActionButton(
                 text = if (resume) "Resume" else "Play", icon = EmberfinIcons.Play, primary = true,
-                onClick = { target?.let { nav.play(it.id.toString(), PlayerArgs.RESUME) } },
+                onClick = {
+                    target?.let {
+                        if (isContainerKind(it.type)) nav.details(it.id.toString())
+                        else playItem(it.id.toString(), PlayerArgs.RESUME, state.playQueue)
+                    }
+                },
                 modifier = track("play"),
             )
             if (resume) {
-                ActionButton("Restart", icon = EmberfinIcons.Restart, onClick = { nav.play(target!!.id.toString(), 0) }, modifier = track("restart"))
+                ActionButton("Restart", icon = EmberfinIcons.Restart, onClick = { playItem(target!!.id.toString(), 0, state.playQueue) }, modifier = track("restart"))
             }
             state.trailerId?.let { id ->
-                ActionButton("Trailer", icon = EmberfinIcons.Episodes, onClick = { nav.play(id, 0) }, modifier = track("trailer"))
+                ActionButton("Trailer", icon = EmberfinIcons.Episodes, onClick = { playItem(id, 0, emptyList()) }, modifier = track("trailer"))
             }
             ActionButton(
                 "My List", icon = if (state.inMyList) EmberfinIcons.Check else EmberfinIcons.Plus,
@@ -389,7 +399,7 @@ private fun Section(title: String, modifier: Modifier = Modifier, content: @Comp
 private fun About(playable: BaseItemDto, title: BaseItemDto) {
     val streams = playable.mediaSources?.firstOrNull()?.mediaStreams ?: playable.mediaStreams.orEmpty()
     val video = streams.firstOrNull { it.type == MediaStreamType.VIDEO }
-    val audio = streams.filter { it.type == MediaStreamType.AUDIO && !AudioTrackPolicy.isBanned(it.codec) }
+    val audio = streams.filter { it.type == MediaStreamType.AUDIO }
         .map { it.displayTitle ?: listOfNotNull(it.language, it.codec?.uppercase()).joinToString(" ") }
     val subs = streams.filter { it.type == MediaStreamType.SUBTITLE }
         .map { it.displayTitle ?: it.language ?: "Unknown" }.distinct()

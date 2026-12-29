@@ -4,6 +4,7 @@ import android.util.Log
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.data.runCatchingCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -44,6 +45,7 @@ data class RemoteMessage(val header: String?, val text: String, val timeoutMs: L
  * [UserDataVersion], which browse screens refresh on.
  */
 class RemoteControl(private val sessions: SessionManager, private val scope: CoroutineScope, private val userData: UserDataVersion) {
+    private val foregroundTracker = ForegroundTracker()
     private val foreground = MutableStateFlow(false)
 
     private val _play = MutableSharedFlow<PlayRequest>(extraBufferCapacity = 4)
@@ -72,9 +74,9 @@ class RemoteControl(private val sessions: SessionManager, private val scope: Cor
         }
     }
 
-    /** MainActivity's onStart / onStop. The socket only stays open while the app is on screen. */
+    /** MainActivity's onStart / onStop. The socket only stays open while at least one activity is started. */
     fun setForeground(value: Boolean) {
-        foreground.value = value
+        foreground.value = foregroundTracker.update(value)
     }
 
     fun forward(request: PlayRequest) = _enqueue.tryEmit(request)
@@ -109,7 +111,7 @@ class RemoteControl(private val sessions: SessionManager, private val scope: Cor
     }
 
     private suspend fun postCapabilities(session: ActiveSession) = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             session.api.sessionApi.postFullCapabilities(
                 data = ClientCapabilitiesDto(
                     playableMediaTypes = listOf(MediaType.VIDEO),
@@ -119,6 +121,16 @@ class RemoteControl(private val sessions: SessionManager, private val scope: Cor
                 ),
             )
         }.onSuccess { Log.i(TAG, "Capabilities posted") }.onFailure { Log.w(TAG, "Couldn't post capabilities", it) }
+    }
+
+    internal class ForegroundTracker {
+        private var count = 0
+
+        @Synchronized
+        fun update(foreground: Boolean): Boolean {
+            count = if (foreground) count + 1 else (count - 1).coerceAtLeast(0)
+            return count > 0
+        }
     }
 
     companion object {

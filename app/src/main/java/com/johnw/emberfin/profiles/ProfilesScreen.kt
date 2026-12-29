@@ -4,12 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,8 +47,11 @@ import com.johnw.emberfin.data.ProfileLock
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
 import androidx.compose.foundation.layout.padding
+import com.johnw.emberfin.browse.pivotTo
+import com.johnw.emberfin.browse.stopHorizontalExit
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.ui.Art
+import com.johnw.emberfin.ui.Dimens
 import com.johnw.emberfin.ui.FocusStyle
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinIcons
@@ -84,8 +92,15 @@ class ProfilesViewModel(private val sessions: SessionManager, private val client
         return out
     }
 
-    fun avatar(account: Account): Art? =
-        ImageUrls.user(clients.create(account.serverUrl), account.userId.toUUID(), account.imageTag)?.let { Art(it.url) }
+    private val avatarCache = mutableMapOf<String, Art?>()
+
+    fun avatar(account: Account): Art? {
+        val key = "${account.key}|${account.serverUrl}|${account.userId}|${account.imageTag}"
+        if (key in avatarCache) return avatarCache[key]
+        return ImageUrls.user(clients.create(account.serverUrl), account.userId.toUUID(), account.imageTag)
+            ?.let { Art(it.url) }
+            .also { avatarCache[key] = it }
+    }
 
     suspend fun open(account: Account) = sessions.activate(account)
 
@@ -136,9 +151,15 @@ fun ProfilesScreen(onOpen: () -> Unit, onAdd: () -> Unit, vm: ProfilesViewModel 
             if (manage) "Manage profiles" else "Who's watching?",
             style = EmberfinType.headline.copy(fontSize = 34.sp), color = Emberfin.colors.onBackground,
         )
-        Spacer(Modifier.height(36.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            list.forEachIndexed { i, account ->
+        Spacer(Modifier.height(24.dp))
+        val rowState = rememberLazyListState()
+        LazyRow(
+            state = rowState,
+            modifier = Modifier.fillMaxWidth().focusRestorer().stopHorizontalExit(),
+            contentPadding = PaddingValues(horizontal = Dimens.ScreenPadding, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+        ) {
+            itemsIndexed(list, key = { _, account -> account.key }) { i, account ->
                 val lock = locks[account.key] ?: ProfileLock()
                 ProfileTile(
                     name = account.userName.ifBlank { "Profile" },
@@ -150,18 +171,22 @@ fun ProfilesScreen(onOpen: () -> Unit, onAdd: () -> Unit, vm: ProfilesViewModel 
                         if (manage) guarded(account) { prompt = Prompt.Options(account) }
                         else guarded(account) { scope.launch { vm.open(account); onOpen() } }
                     },
+                    onFocus = { scope.pivotTo(rowState, i) },
                     modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
                 )
             }
             if (!manage) {
-                ProfileTile(
-                    name = "Add profile", detail = null, art = null, add = true, onClick = onAdd,
-                    modifier = if (list.isEmpty()) Modifier.focusRequester(first) else Modifier,
-                )
+                item(key = "add-profile") {
+                    ProfileTile(
+                        name = "Add profile", detail = null, art = null, add = true, onClick = onAdd,
+                        onFocus = { scope.pivotTo(rowState, list.size) },
+                        modifier = if (list.isEmpty()) Modifier.focusRequester(first) else Modifier,
+                    )
+                }
             }
         }
         if (list.isNotEmpty()) {
-            Spacer(Modifier.height(40.dp))
+            Spacer(Modifier.height(28.dp))
             ActionButton(if (manage) "Done" else "Manage profiles", onClick = { manage = !manage })
         }
     }
@@ -225,6 +250,7 @@ private fun ProfileTile(
     add: Boolean = false,
     locked: Boolean = false,
     editing: Boolean = false,
+    onFocus: () -> Unit = {},
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
@@ -236,7 +262,7 @@ private fun ProfileTile(
             border = FocusStyle.border(shape),
             glow = FocusStyle.glow(),
             colors = CardDefaults.colors(containerColor = if (add) Emberfin.colors.surfaceRaised else avatarColor(name)),
-            modifier = Modifier.size(112.dp).onFocusChanged { focused = it.isFocused },
+            modifier = Modifier.size(112.dp).onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() },
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {

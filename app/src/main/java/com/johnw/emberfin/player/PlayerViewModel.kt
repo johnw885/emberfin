@@ -2,14 +2,19 @@ package com.johnw.emberfin.player
 
 import android.content.Context
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException as Media3Error
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import com.johnw.emberfin.EmberfinApp
 import com.johnw.emberfin.data.isUnreachable
 import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.playback.AndroidDeviceCapabilities
+import com.johnw.emberfin.playback.AudioPlaybackMode
 import com.johnw.emberfin.playback.AudioTrackPolicy
+import com.johnw.emberfin.playback.DeviceCapabilities
 import com.johnw.emberfin.playback.DeviceProfileBuilder
 import com.johnw.emberfin.playback.FallbackPolicy
 import com.johnw.emberfin.playback.PlaybackController
@@ -63,7 +68,7 @@ data class PlayerArgs(
     }
 }
 
-data class TrackOption(val index: Int, val label: String)
+data class TrackOption(val index: Int, val label: String, val tag: String? = null)
 
 data class PostPlayCard(val id: String, val title: String, val meta: String?, val art: Art?)
 
@@ -125,11 +130,11 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private val userId: UUID = session.userId
     private val appSettings = app.settings.snapshot(session.account.key)
     val settings: PlaybackSettings = appSettings.playback()
-    private val audioPolicy = AudioTrackPolicy(settings.preferAtmos)
-    private val negotiator = PlaybackNegotiator(
-        profile = { DeviceProfileBuilder(capabilities(app), audioPolicy).build(settings.maxStreamingBitrate) },
-        audioPolicy = audioPolicy,
-    )
+    val hasCustomSubtitles: Boolean = app.settings.hasCustomSubtitles(session.account.key)
+    private var sessionCaps: DeviceCapabilities = refreshCapabilities(app)
+    private val ffmpegAvailable: Boolean = settings.ffmpegAudioEnabled && isFfmpegLibraryAvailable()
+    private var audioPolicy = AudioTrackPolicy.from(settings, sessionCaps, ffmpegAvailable = ffmpegAvailable)
+    private var negotiator = newNegotiator(sessionCaps, audioPolicy)
 
     val controller = PlaybackController(app, app.appScope, api, authorizationHeader, settings, this)
     private val _state = MutableStateFlow(PlayerUiState())
@@ -151,6 +156,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private var segments: SegmentController? = null
     private var segmentList: List<Segment> = emptyList()
     private var loadJob: Job? = null
+    private var similarJob: Job? = null
     private var fallbackInProgress = false
 
     /** What plays, in order. Next episodes are added as they play, so Previous works. */
@@ -201,11 +207,26 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         override fun ping() = _state.update { it.copy(remotePing = it.remotePing + 1) }
     }
 
+    private fun newNegotiator(caps: DeviceCapabilities, policy: AudioTrackPolicy): PlaybackNegotiator =
+        PlaybackNegotiator(policy) { hlsContainer ->
+            DeviceProfileBuilder.from(caps, settings, ffmpegAvailable).build(settings.maxStreamingBitrate, hlsContainer)
+        }
+
+    private fun refreshSessionPolicy() {
+        val caps = refreshCapabilities(app)
+        sessionCaps = caps
+        audioPolicy = AudioTrackPolicy.from(settings, caps, ffmpegAvailable = ffmpegAvailable)
+        negotiator = newNegotiator(caps, audioPolicy)
+    }
+
     private fun play(itemId: UUID, startMs: Long, audioIndex: Int? = null, subtitleIndex: Int? = null) {
         loadJob?.cancel()
+        similarJob?.cancel()
+        streamInfoPanel.resetStats()
         segments = null
         similar = null
         episodesPanel.close()
+        refreshSessionPolicy()
         if (controller.plan != null) controller.player.playWhenReady = false
         _state.update { PlayerUiState(loading = true, remotePing = it.remotePing) }
         loadJob = viewModelScope.launch {
@@ -257,11 +278,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         }
     }
 
-    /** An audio index a remote client asked for, unless it's TrueHD/DTS (then the usual choice applies). */
-    private fun allowedAudio(item: BaseItemDto, index: Int): Boolean {
-        val stream = item.mediaSources?.firstOrNull()?.mediaStreams?.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == index }
-        return stream != null && !AudioTrackPolicy.isBanned(stream.codec)
-    }
+    /** Validates an audio stream index requested by a remote client against the item's audio streams. */
+    private fun allowedAudio(item: BaseItemDto, index: Int, mediaSourceId: String? = controller.plan?.mediaSourceId): Boolean =
+        hasAudioStream(item, index, mediaSourceId)
 
     /**
      * The next thing to play: the queue's next item, else (for an episode) the series' next
@@ -287,14 +306,21 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     /** "More like this" for the post-play panel: titles similar to this one (to the series, for a last episode). */
     private fun loadSimilar(item: BaseItemDto) {
-        viewModelScope.launch {
+        similarJob?.cancel()
+        similarJob = viewModelScope.launch {
             val source = item.seriesId?.takeIf { item.type == BaseItemKind.EPISODE } ?: item.id
-            similar = runCatching { app.library.similar(session, source, limit = 12) }.getOrDefault(emptyList())
+            similar = runCatchingCancellable { app.library.similar(session, source, limit = 12) }.getOrDefault(emptyList())
         }
     }
 
     private fun PlayerUiState.withTracks(plan: StreamPlan): PlayerUiState = copy(
-        audioTracks = audioPolicy.menuTracks(plan.streams).map { TrackOption(it.index, it.displayTitle ?: it.codec ?: "Track ${it.index}") },
+        audioTracks = audioPolicy.menuTrackEntries(plan.streams).map { entry ->
+            TrackOption(
+                index = entry.stream.index,
+                label = entry.stream.displayTitle ?: entry.stream.codec ?: "Track ${entry.stream.index}",
+                tag = audioPlaybackTag(entry.mode),
+            )
+        },
         subtitleTracks = plan.streams.filter { it.type == MediaStreamType.SUBTITLE }.sortedBy { it.index }
             .map { TrackOption(it.index, it.displayTitle ?: it.language ?: "Subtitle ${it.index}") },
         selectedAudio = controller.audioIndex,
@@ -399,17 +425,35 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     }
 
     fun selectAudio(index: Int) {
-        if (_state.value.audioTracks.none { it.index == index }) return // Never TrueHD/DTS, whoever asks.
-        if (!controller.selectAudio(index)) renegotiate(audio = index)
-        _state.update { it.copy(selectedAudio = index) }
-        rememberTracks(audio = index)
+        if (_state.value.audioTracks.none { it.index == index }) return
+        if (controller.selectAudio(index)) {
+            _state.update { it.copy(selectedAudio = index) }
+            rememberTracks(audio = index)
+        } else {
+            _state.update { it.copy(selectedAudio = index) }
+            renegotiate(
+                tier = PlaybackTier.DIRECT_PLAY,
+                hlsContainer = DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
+                audio = index,
+                rememberAudio = index,
+            )
+        }
     }
 
     fun selectSubtitle(index: Int?) {
         if (index != null && _state.value.subtitleTracks.none { it.index == index }) return
-        if (!controller.selectSubtitle(index)) renegotiate(subtitle = index ?: -1)
-        _state.update { it.copy(selectedSubtitle = index) }
-        rememberTracks(subtitle = index ?: -1)
+        if (controller.selectSubtitle(index)) {
+            _state.update { it.copy(selectedSubtitle = index) }
+            rememberTracks(subtitle = index ?: -1)
+        } else {
+            _state.update { it.copy(selectedSubtitle = index) }
+            renegotiate(
+                tier = PlaybackTier.DIRECT_PLAY,
+                hlsContainer = DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
+                subtitle = index ?: -1,
+                rememberSubtitle = index ?: -1,
+            )
+        }
     }
 
     /** Saves the user's track choice for the series, so its other episodes start the same way. */
@@ -442,8 +486,23 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     fun toggleStreamInfo() = streamInfoPanel.toggle()
     fun closeStreamInfo() = streamInfoPanel.close()
 
-    /** Media keys and HDMI-CEC (see [RemotePlayback.onSessionPlayPause]). */
+    /** Media keys and HDMI-CEC (see [RemotePlayback.onSessionPlayPause] and B14). */
     override fun onSessionPlayPause(play: Boolean): Boolean = remotePlayback.onSessionPlayPause(play)
+
+    override fun onSessionStop() {
+        onUserInput()
+        _state.update { it.copy(finished = true) }
+    }
+
+    override fun onSessionNext() {
+        onUserInput()
+        if (_state.value.stillWatching != null) continueWatching() else playNext()
+    }
+
+    override fun onSessionPrevious() {
+        onUserInput()
+        previous()
+    }
 
     fun clearNotice() = _state.update { it.copy(notice = null) }
 
@@ -471,15 +530,20 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     /** Asks the server for a new stream of the same item at the current position. */
     private fun renegotiate(
         tier: PlaybackTier? = null,
+        hlsContainer: String? = null,
         audio: Int? = controller.audioIndex,
         subtitle: Int? = controller.subtitleIndex ?: -1,
         notice: String? = null,
+        rememberAudio: Int? = null,
+        rememberSubtitle: Int? = null,
     ) {
         val current = controller.plan ?: return
         // A late track change or error for the previous item must not cancel the next one's load.
         if (!streamIsCurrent(current)) return
         val item = item?.takeIf { it.id == current.itemId } ?: return
         val position = controller.player.currentPosition
+        val prevAudio = controller.audioIndex
+        val prevSubtitle = controller.subtitleIndex
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             try {
@@ -494,15 +558,26 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                         audioStreamIndex = audio,
                         subtitleStreamIndex = subtitle,
                         startPositionMs = position,
+                        hlsContainer = hlsContainer ?: current.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
                     ),
                 )
                 val (title, sub) = titles(item)
                 controller.load(plan, position, title, sub)
                 _state.update { it.copy(notice = notice ?: it.notice, error = null).withTracks(plan) }
+                if (rememberAudio != null || rememberSubtitle != null) {
+                    rememberTracks(audio = rememberAudio, subtitle = rememberSubtitle)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(error = errorMessage(e), segment = SegmentUi.None) }
+                _state.update {
+                    it.copy(
+                        selectedAudio = prevAudio,
+                        selectedSubtitle = prevSubtitle,
+                        error = errorMessage(e),
+                        segment = SegmentUi.None,
+                    )
+                }
             } finally {
                 fallbackInProgress = false
             }
@@ -510,7 +585,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     }
 
     override fun onFatalError(error: Media3Error, plan: StreamPlan, positionMs: Long) {
-        Log.w(TAG, "Player error ${error.errorCodeName} at ${plan.tier}", error)
+        Log.w(TAG, "Player error ${error.errorCodeName} at ${plan.tier} (${plan.hlsContainer})", error)
         if (!streamIsCurrent(plan)) return
         // Broke in its last seconds (seen: Media3's fMP4 extractor on an HLS stream's final segment):
         // finish it as if it ended, so the next episode or "More like this" follows.
@@ -521,8 +596,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             onEnded()
             return
         }
-        val next = FallbackPolicy.onError(error.errorCode, plan.tier)
-        if (next == null || fallbackInProgress) {
+        val currentContainer = plan.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER
+        val step = FallbackPolicy.onError(error.errorCode, plan.tier, currentContainer)
+        if (step == null || fallbackInProgress) {
             val text = PlayerErrorText.of(
                 errorCode = error.errorCode,
                 codeName = error.errorCodeName,
@@ -534,7 +610,12 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             return
         }
         fallbackInProgress = true
-        renegotiate(tier = next, notice = "Switched to compatibility mode")
+        val notice = if (step.tier == plan.tier && step.hlsContainer != plan.hlsContainer) {
+            "Switched stream format"
+        } else {
+            "Switched to compatibility mode"
+        }
+        renegotiate(tier = step.tier, hlsContainer = step.hlsContainer, notice = notice)
     }
 
     override fun onEnded() {
@@ -569,11 +650,43 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         @Volatile var debugStillWatchingEpisodes: Int? = null
         @Volatile var debugStillWatchingIdleMs: Long? = null
 
-        @Volatile private var cachedCaps: com.johnw.emberfin.playback.DeviceCapabilities? = null
+        @Volatile private var baseCaps: DeviceCapabilities? = null
 
-        fun capabilities(context: Context) = cachedCaps ?: AndroidDeviceCapabilities.read(context).also {
-            Log.i(TAG, "Device capabilities: $it")
-            cachedCaps = it
+        /**
+         * Reads [DeviceCapabilities] on first use and refreshes live audio sink + HDR display
+         * capabilities per playback session without re-scanning `MediaCodecList` (B11).
+         */
+        fun refreshCapabilities(context: Context): DeviceCapabilities {
+            val prev = baseCaps
+            val caps = if (prev == null) AndroidDeviceCapabilities.read(context)
+            else AndroidDeviceCapabilities.refreshAudioAndHdr(context, prev)
+            baseCaps = caps
+            Log.i(TAG, "Device capabilities: $caps")
+            return caps
+        }
+
+        @OptIn(UnstableApi::class)
+        private fun isFfmpegLibraryAvailable(): Boolean = runCatching { FfmpegLibrary.isAvailable() }.getOrDefault(false)
+
+        internal fun audioPlaybackTag(mode: AudioPlaybackMode): String = when (mode) {
+            AudioPlaybackMode.DIRECT -> "Direct"
+            AudioPlaybackMode.DECODE_ON_TV -> "Decode on TV"
+            AudioPlaybackMode.SERVER_TRANSCODE -> "Server transcode"
+        }
+
+        internal fun hasAudioStream(item: BaseItemDto, index: Int, mediaSourceId: String? = null): Boolean {
+            val sources = item.mediaSources
+            if (!sources.isNullOrEmpty()) {
+                val matchingSources = if (mediaSourceId != null) {
+                    sources.filter { it.id == mediaSourceId }.ifEmpty { sources }
+                } else {
+                    sources
+                }
+                return matchingSources.any { src ->
+                    src.mediaStreams?.any { it.type == MediaStreamType.AUDIO && it.index == index } == true
+                }
+            }
+            return item.mediaStreams?.any { it.type == MediaStreamType.AUDIO && it.index == index } == true
         }
 
         /** Title line and the episode line under it. */

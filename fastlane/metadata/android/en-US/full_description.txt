@@ -9,7 +9,7 @@ Emberfin turns your Jellyfin media server into a living-room streaming experienc
 <b>A player that gets the details right</b>
 • Direct play first, using your TV's real decoders and HDR support; the server only converts what your device can't play
 • Dolby Vision, HDR10, HDR10+ and HLG
-• Dolby Digital Plus / Atmos and Dolby Digital passthrough
+• Dolby Digital Plus / Atmos, Dolby Digital, DTS, DTS-HD and Dolby TrueHD audio — passed through when your receiver supports it or decoded on the TV via the bundled FFmpeg decoder, with Automatic, Optical / ARC, Decode on TV and Manual output modes
 • Skip Intro and Skip Recap, a next-episode countdown, an Episodes panel and "Are you still watching?"
 • Trickplay thumbnails while scrubbing, subtitle size and background settings, frame-rate matching
 • Each series remembers your audio and subtitle choice

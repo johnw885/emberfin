@@ -142,6 +142,15 @@ class ProgressReporter(private val api: ApiClient, private val plan: StreamPlan,
         }
     }
 
+    /** Cancels an active server transcode when playback tears down before [start] was ever reached. */
+    fun cancelTranscode() {
+        stopped = true
+        if (!plan.isTranscoding) return
+        queue.submit {
+            stopEncoding()
+        }
+    }
+
     /** `DELETE /Videos/ActiveEncodings` isn't in SDK 1.9.4's generated API, so it's a raw call. */
     private suspend fun stopEncoding() = report("stop-encoding") {
         api.request(

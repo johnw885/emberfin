@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Home servers are usually plain http on the LAN, at an address only the user knows, so
-     cleartext can't be limited to a list of domains (InsecureBaseConfiguration is on purpose). -->
+     cleartext can't be limited to a list of domains (InsecureBaseConfiguration is on purpose).
+     Self-signed LAN HTTPS servers often rely on user-installed CA certificates on the TV
+     (AcceptsUserCertificates is also intentional). -->
 <network-security-config xmlns:tools="http://schemas.android.com/tools">
-    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration" />
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration,AcceptsUserCertificates">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

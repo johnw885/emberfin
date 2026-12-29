@@ -11,6 +11,7 @@ android {
 
     defaultConfig {
         minSdk = 28
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
@@ -25,6 +26,7 @@ android {
 dependencies {
     implementation(project(":core:data"))
     api(libs.media3.exoplayer)
+    implementation(libs.media3.decoder)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.datasource.okhttp)
     api(libs.media3.session)

@@ -184,6 +184,9 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
     // Over the credits "Watch credits" starts focused, so a stray OK goes back to the film.
     LaunchedEffect(state.postPlay?.ended, state.postPlay == null) { postFocus = if (state.postPlay?.ended == false) WATCH_CREDITS else 0 }
     LaunchedEffect(state.stillWatching) { promptFocus = 0 }
+    // Clear any in-flight OK long-press state whenever a modal opens (B14).
+    val anyModalOpen = streamInfo != null || menuOpen || episodes != null || state.postPlay != null || state.stillWatching != null || state.error != null
+    LaunchedEffect(anyModalOpen) { if (anyModalOpen) okPending = false }
     // A phone paused, seeked or changed a track: show where things are.
     LaunchedEffect(state.remotePing) {
         if (state.remotePing > 0) {
@@ -271,11 +274,17 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         val native = ev.nativeKeyEvent
         val code = native.keyCode
         val handled = code in HANDLED_KEYS
-        if (ev.type == KeyEventType.KeyUp && code in OK_KEYS && okPending) {
+        if (ev.type == KeyEventType.KeyUp && code in OK_KEYS) {
+            val shouldToggle = okPending &&
+                streamInfo == null && !menuOpen && episodes == null &&
+                state.postPlay == null && state.stillWatching == null && state.error == null
             okPending = false
-            vm.controller.togglePlayPause()
-            showOverlay()
-            return true
+            if (shouldToggle) {
+                vm.controller.togglePlayPause()
+                showOverlay()
+                return true
+            }
+            return handled
         }
         if (ev.type != KeyEventType.KeyDown) return handled
         lastInput = System.currentTimeMillis()
@@ -300,9 +309,12 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             return true
         }
         if (code == AndroidKey.KEYCODE_INFO) {
+            okPending = false
             vm.toggleStreamInfo()
             return true
         }
+        // Block D-pad and OK pass-through while StreamInfoPanel is open (B14).
+        if (streamInfo != null) return handled
         if (state.error != null) {
             if (code in OK_KEYS) vm.retry()
             return handled
@@ -401,7 +413,14 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         val overlayVisible = (overlay || !playing) && !state.loading && state.error == null && panel == null && post == null && prompt == null
         // Subtitles would draw through the panels, so they pause while one is up.
         if (panel == null && post == null && prompt == null) {
-            SubtitleLayer(cues, aspect, prefs.subtitleScale, prefs.subtitleBackground, liftForOverlay = overlayVisible)
+            SubtitleLayer(
+                cues = cues,
+                videoAspect = aspect,
+                scale = prefs.subtitleScale,
+                background = prefs.subtitleBackground,
+                liftForOverlay = overlayVisible,
+                hasCustomSubtitles = vm.hasCustomSubtitles,
+            )
         }
 
         if (overlayVisible) {

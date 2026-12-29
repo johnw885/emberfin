@@ -6,8 +6,7 @@ import org.jellyfin.sdk.model.api.MediaStreamType
 /**
  * The audio/subtitle choice remembered for a series. Track indexes differ between episodes, so
  * this stores what the track *is* (language, title, forced flag) and [resolve] finds the matching
- * track in each new episode. Audio always goes through [AudioTrackPolicy], so a remembered choice
- * can never pick TrueHD/MLP/DTS.
+ * track in each new episode through [AudioTrackPolicy].
  */
 data class TrackPreference(
     /** null = no audio preference (the policy's usual choice). */
@@ -32,7 +31,6 @@ object TrackMemory {
     /** What to remember after the user picked audio track [index] in [streams]. */
     fun audioFrom(streams: List<MediaStream>, index: Int): AudioPreference? {
         val s = streams.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == index } ?: return null
-        if (AudioTrackPolicy.isBanned(s.codec)) return null
         return AudioPreference(s.language.normalized(), s.displayTitle)
     }
 
@@ -49,20 +47,25 @@ object TrackMemory {
     }
 
     private fun audio(pref: AudioPreference, streams: List<MediaStream>, policy: AudioTrackPolicy): Int? {
-        val allowed = policy.menuTracks(streams)
-        if (allowed.isEmpty()) return null
-        val inLanguage = allowed.filter { pref.language == null || it.language.normalized() == pref.language }
+        val allAudio = policy.menuTracks(streams)
+        if (allAudio.isEmpty()) return null
+        val playable = allAudio.filter { policy.playbackMode(it) != AudioPlaybackMode.SERVER_TRANSCODE }.ifEmpty { allAudio }
+        val inLanguage = playable.filter { pref.language == null || AudioTrackPolicy.normalizeLanguage(it.language) == AudioTrackPolicy.normalizeLanguage(pref.language) }
         if (inLanguage.isEmpty()) return null // That language isn't in this episode: the usual choice.
         // The same kind of track as last time (episodes of one release share titles like "Dolby Digital 5.1").
         inLanguage.firstOrNull { pref.title != null && it.displayTitle == pref.title }?.let { return it.index }
-        return (policy.choose(inLanguage, pref.language) as? AudioChoice.Track)?.index
+        return when (val choice = policy.choose(inLanguage, pref.language)) {
+            is AudioChoice.Track -> choice.index
+            is AudioChoice.TranscodeFrom -> choice.index
+            AudioChoice.None -> null
+        }
     }
 
     private fun subtitle(pref: SubtitlePreference, streams: List<MediaStream>): Int? = when (pref) {
         SubtitlePreference.Off -> -1
         is SubtitlePreference.On -> {
             val subs = streams.filter { it.type == MediaStreamType.SUBTITLE }
-            val sameLanguage = subs.filter { pref.language == null || it.language.normalized() == pref.language }
+            val sameLanguage = subs.filter { pref.language == null || AudioTrackPolicy.normalizeLanguage(it.language) == AudioTrackPolicy.normalizeLanguage(pref.language) }
             sameLanguage.sortedWith(
                 compareBy<MediaStream>(
                     { if (it.isForced == pref.forced) 0 else 1 },
@@ -74,5 +77,5 @@ object TrackMemory {
         }
     }
 
-    private fun String?.normalized(): String? = this?.lowercase()?.takeUnless { it.isBlank() || it == "und" }
+    private fun String?.normalized(): String? = AudioTrackPolicy.normalizeLanguage(this)
 }

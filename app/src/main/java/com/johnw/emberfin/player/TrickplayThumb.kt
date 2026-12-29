@@ -27,14 +27,36 @@ import coil3.request.allowHardware
 import coil3.request.bitmapConfig
 import coil3.toBitmap
 import com.johnw.emberfin.playback.Trickplay
+import com.johnw.emberfin.playback.TrickplayFrame
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.model.UUID
+
+/** Cache key for one trickplay tile sheet of one item/media-source (B7). */
+data class TrickplaySheetKey(
+    val itemId: UUID,
+    val mediaSourceId: String?,
+    val sheetIndex: Int,
+)
 
 /**
  * Keeps the last few tile sheets in memory so scrubbing back and forth doesn't refetch. A
  * 10x10 sheet of 320 px thumbnails is about 11 MB in RGB_565, so only a few are kept.
  */
 class TrickplaySheets {
-    val cache = LruCache<Int, Bitmap>(3)
+    val cache = LruCache<TrickplaySheetKey, Bitmap>(3)
+}
+
+/**
+ * Computes safe crop bounds within [imgWidth]x[imgHeight] for [frame], returning null if the
+ * frame origin or size falls outside the bitmap.
+ */
+internal fun computeTrickplayCrop(imgWidth: Int, imgHeight: Int, frame: TrickplayFrame): Pair<IntOffset, IntSize>? {
+    if (imgWidth <= 0 || imgHeight <= 0) return null
+    if (frame.x < 0 || frame.y < 0 || frame.x >= imgWidth || frame.y >= imgHeight) return null
+    val cropW = frame.width.coerceAtMost(imgWidth - frame.x)
+    val cropH = frame.height.coerceAtMost(imgHeight - frame.y)
+    if (cropW <= 0 || cropH <= 0) return null
+    return IntOffset(frame.x, frame.y) to IntSize(cropW, cropH)
 }
 
 /**
@@ -45,10 +67,11 @@ class TrickplaySheets {
 fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, authorizationHeader: String, sheets: TrickplaySheets, width: Dp = 320.dp) {
     val context = LocalContext.current
     val frame = trickplay.frameAt(positionMs)
-    // The sheet is kept with its index: while the next sheet loads, the old one must not be drawn
-    // at the new frame's offsets (that shows a frame from somewhere else in the film).
-    val loaded by produceState(sheets.cache.get(frame.sheetIndex)?.let { frame.sheetIndex to it }, frame.sheetIndex) {
-        sheets.cache.get(frame.sheetIndex)?.let { value = frame.sheetIndex to it; return@produceState }
+    val key = TrickplaySheetKey(trickplay.itemId, trickplay.mediaSourceId, frame.sheetIndex)
+    // The sheet is kept with its item/source/index key: while the next sheet loads (or after switching
+    // items), the old sheet must not be drawn at the new frame's offsets.
+    val loaded by produceState(sheets.cache.get(key)?.let { key to it }, key) {
+        sheets.cache.get(key)?.let { value = key to it; return@produceState }
         val request = ImageRequest.Builder(context)
             .data(trickplay.sheetUrl(api, frame.sheetIndex))
             .httpHeaders(NetworkHeaders.Builder().set("Authorization", authorizationHeader).build())
@@ -58,11 +81,11 @@ fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, autho
             .build()
         val bitmap = SingletonImageLoader.get(context).execute(request).image?.toBitmap()
         if (bitmap != null) {
-            sheets.cache.put(frame.sheetIndex, bitmap)
-            value = frame.sheetIndex to bitmap
+            sheets.cache.put(key, bitmap)
+            value = key to bitmap
         }
     }
-    val sheet = loaded?.takeIf { it.first == frame.sheetIndex }?.second
+    val sheet = loaded?.takeIf { it.first == key }?.second
     val image = remember(sheet) { sheet?.asImageBitmap() }
     val height = width * frame.height / frame.width
     Canvas(
@@ -71,11 +94,15 @@ fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, autho
             .border(2.dp, Color.White, RoundedCornerShape(4.dp)),
     ) {
         val img = image ?: return@Canvas
+        val (srcOffset, srcSize) = computeTrickplayCrop(img.width, img.height, frame) ?: return@Canvas
+        val dstW = size.width.toInt()
+        val dstH = size.height.toInt()
+        if (dstW <= 0 || dstH <= 0) return@Canvas
         drawImage(
             img,
-            srcOffset = IntOffset(frame.x, frame.y),
-            srcSize = IntSize(frame.width.coerceAtMost(img.width - frame.x), frame.height.coerceAtMost(img.height - frame.y)),
-            dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+            srcOffset = srcOffset,
+            srcSize = srcSize,
+            dstSize = IntSize(dstW, dstH),
         )
     }
 }

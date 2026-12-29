@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleDebugIntent(intent)
         handleDeepLink(intent)
     }
@@ -83,7 +84,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Debug builds only: `adb shell am start -n com.johnw.emberfin/.MainActivity
+     * Debug builds only: `adb shell am start -n io.github.johnw885.emberfin/com.johnw.emberfin.MainActivity
      * --es play_item_id <id> [--el start_ms <ms>, -1 = resume]` plays an item directly, for playback testing.
      */
     private fun handleDebugIntent(intent: Intent?) {

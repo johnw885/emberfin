@@ -7,7 +7,9 @@ import com.johnw.emberfin.data.Account
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.AuthRepository
 import com.johnw.emberfin.data.SessionManager
+import com.johnw.emberfin.playback.AudioOutputMode
 import com.johnw.emberfin.playback.FrameRateMode
+import com.johnw.emberfin.playback.PassthroughCodecs
 import com.johnw.emberfin.playback.PlaybackSettings
 import com.johnw.emberfin.playback.SegmentAction
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +38,29 @@ object SettingsOptions {
         Option(FrameRateMode.SEAMLESS, "Seamless only"),
         Option(FrameRateMode.ALWAYS, "Always (screen may blank briefly)"),
     )
+
+    val audioOutputModes = listOf(
+        Option(AudioOutputMode.AUTO, "Automatic (TV / HDMI)"),
+        Option(AudioOutputMode.OPTICAL_AC3, "Optical / ARC (AC-3 5.1)"),
+        Option(AudioOutputMode.DECODE_PCM, "Decode on TV (PCM)"),
+        Option(AudioOutputMode.MANUAL, "Manual passthrough"),
+    )
+
+    fun audioOutputHint(mode: AudioOutputMode): String = when (mode) {
+        AudioOutputMode.AUTO -> "Uses HDMI/TV passthrough and decodes DTS / TrueHD on TV"
+        AudioOutputMode.OPTICAL_AC3 -> "For optical S/PDIF or legacy ARC limited to AC-3 5.1"
+        AudioOutputMode.DECODE_PCM -> "Decodes surround tracks on the TV instead of bitstream passthrough"
+        AudioOutputMode.MANUAL -> "Choose exactly which compressed codecs to pass through"
+    }
+
+    fun passthroughSummary(codecs: PassthroughCodecs): String = buildList {
+        if (codecs.ac3) add("AC-3")
+        if (codecs.eac3) add("E-AC-3")
+        if (codecs.allowsAtmos) add("Atmos")
+        if (codecs.dts) add("DTS")
+        if (codecs.dtsHd) add("DTS-HD")
+        if (codecs.trueHd) add("TrueHD")
+    }.ifEmpty { listOf("PCM only") }.joinToString(", ")
 
     val subtitleSizes: List<Option<Float>> = PlaybackSettings.SUBTITLE_SCALES.map { (label, scale) -> Option(scale, label) }
 

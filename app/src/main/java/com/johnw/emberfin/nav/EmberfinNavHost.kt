@@ -20,6 +20,7 @@ import com.johnw.emberfin.browse.PreviewPlayer
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.details.DetailsScreen
 import com.johnw.emberfin.details.PersonScreen
+import com.johnw.emberfin.details.ThemeMusic
 import com.johnw.emberfin.player.PlayerArgs
 import com.johnw.emberfin.player.PlayerScreen
 import com.johnw.emberfin.profiles.AddProfileScreen
@@ -31,7 +32,6 @@ import com.johnw.emberfin.settings.LicensesScreen
 import com.johnw.emberfin.settings.SettingsScreen
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.Wordmark
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
@@ -41,13 +41,18 @@ import com.johnw.emberfin.remote.RemoteControl
 import org.jellyfin.sdk.model.api.PlayCommand
 
 /** What screens can ask the app to do. Kept small so screens don't know about routes. */
-class AppNavigator(private val nav: NavHostController, private val preview: PreviewPlayer? = null) {
+class AppNavigator(
+    private val nav: NavHostController,
+    private val preview: PreviewPlayer? = null,
+    private val themeMusic: ThemeMusic? = null,
+) {
     fun details(itemId: String) = nav.navigate(DetailsRoute(itemId))
     fun person(personId: String) = nav.navigate(PersonRoute(personId))
-    fun play(itemId: String, startMs: Long = PlayerArgs.RESUME) {
-        // One decoder at a time: the billboard's trailer goes before the player opens its own.
+    fun play(itemId: String, startMs: Long = PlayerArgs.RESUME, queue: List<String> = emptyList()) {
+        // One decoder/audio focus at a time: the billboard's trailer and theme music stop before the player opens.
         preview?.release()
-        nav.navigate(PlayerRoute(itemId, startMs))
+        themeMusic?.stopNow()
+        nav.navigate(PlayerRoute(itemId, startMs, queue))
     }
     fun search() = nav.navigate(SearchRoute) { launchSingleTop = true }
     fun settings() = nav.navigate(SettingsRoute) { launchSingleTop = true }
@@ -75,7 +80,8 @@ fun EmberfinNavHost(
 ) {
     val sessions: SessionManager = koinInject()
     val preview: PreviewPlayer = koinInject()
-    val app = remember(nav) { AppNavigator(nav, preview) }
+    val themeMusic: ThemeMusic = koinInject()
+    val app = remember(nav, preview, themeMusic) { AppNavigator(nav, preview, themeMusic) }
 
     // The server stopped accepting this profile's sign-in (token revoked or expired): sign in again.
     LaunchedEffect(Unit) {
@@ -109,6 +115,7 @@ fun EmberfinNavHost(
                 subtitle = request.subtitleStreamIndex ?: PlayerRoute.NO_INDEX,
             )
             preview.release()
+            themeMusic.stopNow()
             nav.navigate(route) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
         }
     }
@@ -117,8 +124,13 @@ fun EmberfinNavHost(
     LaunchedEffect(Unit) {
         debugPlay.collect { route ->
             sessions.current.first { it != null }
-            delay(400) // let the start screen hand over to Main first
+            nav.currentBackStackEntryFlow.first { entry ->
+                !entry.destination.hasRoute<StartRoute>() &&
+                    !entry.destination.hasRoute<ProfilesRoute>() &&
+                    !entry.destination.hasRoute<AddProfileRoute>()
+            }
             preview.release()
+            themeMusic.stopNow()
             val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
             nav.navigate(route) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
         }
@@ -129,12 +141,17 @@ fun EmberfinNavHost(
     LaunchedEffect(Unit) {
         deepLinks.collect { link ->
             sessions.current.first { it != null }
-            delay(400) // let the start screen hand over to Main first
+            nav.currentBackStackEntryFlow.first { entry ->
+                !entry.destination.hasRoute<StartRoute>() &&
+                    !entry.destination.hasRoute<ProfilesRoute>() &&
+                    !entry.destination.hasRoute<AddProfileRoute>()
+            }
             preview.release()
             when (link) {
                 is DeepLink.Details -> nav.navigate(DetailsRoute(link.itemId))
                 is DeepLink.Search -> nav.navigate(VoiceSearchRoute(link.query))
                 is DeepLink.Play -> {
+                    themeMusic.stopNow()
                     val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
                     nav.navigate(PlayerRoute(link.itemId, PlayerArgs.RESUME)) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
                 }

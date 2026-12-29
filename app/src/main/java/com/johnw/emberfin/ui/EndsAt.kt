@@ -27,7 +27,7 @@ object EndsAt {
 
     fun time(atMs: Long, is24Hour: Boolean, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         val pattern = if (is24Hour) "HH:mm" else "h:mm a"
-        return DateTimeFormatter.ofPattern(pattern, locale).withZone(zone).format(Instant.ofEpochMilli(atMs))
+        return DateTimeFormatter.ofPattern(pattern, locale).withZone(zone).format(Instant.ofEpochMilli(atMs)).replace('\u202F', ' ')
     }
 
     /** What's left of [item] when Play resumes it ([resume]) or starts it over; null without a runtime. */

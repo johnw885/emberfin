@@ -49,6 +49,12 @@ class FallbackAndTracksTest {
         assertEquals(TrackTarget.Renegotiate, TrackMapper.audio(p, 99))
     }
 
+    @Test fun `switching to a SERVER_TRANSCODE audio track in direct-play MKV triggers Renegotiate`() {
+        val p = plan(transcoding = false)
+        assertEquals(TrackTarget.Renegotiate, TrackMapper.audio(p, 3, requiresServerTranscode = true))
+        assertEquals(TrackTarget.Embedded(2), TrackMapper.audio(p, 3, requiresServerTranscode = false))
+    }
+
     @Test fun `transcoded audio change needs a new stream`() {
         val p = plan(transcoding = true)
         assertEquals(TrackTarget.Embedded(0), TrackMapper.audio(p, 2))
@@ -110,5 +116,59 @@ class FallbackAndTracksTest {
     @Test fun `ordinal ignores other track types`() {
         assertEquals(2, TrackMapper.embeddedOrdinal(dvMovieStreams, MediaStreamType.AUDIO, 3))
         assertNull(TrackMapper.embeddedOrdinal(dvMovieStreams, MediaStreamType.AUDIO, 4))
+    }
+
+    @Test fun `fMP4 HLS parsing or IO_UNSPECIFIED falls back to MPEG-TS before TRANSCODE`() {
+        assertEquals(
+            FallbackPolicy.FallbackStep(PlaybackTier.DIRECT_STREAM, "mp4"),
+            FallbackPolicy.onError(Media3Error.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, PlaybackTier.DIRECT_PLAY, "mp4"),
+        )
+        assertEquals(
+            FallbackPolicy.FallbackStep(PlaybackTier.DIRECT_STREAM, "ts"),
+            FallbackPolicy.onError(Media3Error.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackTier.DIRECT_STREAM, "mp4"),
+        )
+        assertEquals(
+            FallbackPolicy.FallbackStep(PlaybackTier.DIRECT_STREAM, "ts"),
+            FallbackPolicy.onError(Media3Error.ERROR_CODE_IO_UNSPECIFIED, PlaybackTier.DIRECT_STREAM, "mp4"),
+        )
+        assertEquals(
+            FallbackPolicy.FallbackStep(PlaybackTier.TRANSCODE, "ts"),
+            FallbackPolicy.onError(Media3Error.ERROR_CODE_DECODER_INIT_FAILED, PlaybackTier.DIRECT_STREAM, "ts"),
+        )
+        assertEquals(
+            FallbackPolicy.FallbackStep(PlaybackTier.TRANSCODE, "ts"),
+            FallbackPolicy.onError(Media3Error.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackTier.TRANSCODE, "mp4"),
+        )
+        assertNull(FallbackPolicy.onError(Media3Error.ERROR_CODE_DECODING_FAILED, PlaybackTier.TRANSCODE, "ts"))
+        assertNull(FallbackPolicy.onError(Media3Error.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackTier.DIRECT_STREAM, "mp4"))
+    }
+
+    @Test fun `B12 - matchEmbeddedGroup matches by language, codec, channels and label before ordinal`() {
+        val streams = listOf(
+            Fixtures.video(),
+            Fixtures.audio(1, "truehd", language = "eng", channels = 8, title = "Main TrueHD"),
+            Fixtures.audio(2, "ac3", language = "eng", channels = 6, title = "Compatibility AC3"),
+            Fixtures.audio(3, "aac", language = "fra", channels = 2, title = "French"),
+        )
+        val p = plan(transcoding = false, streams = streams)
+        val targetAc3 = TrackMapper.audio(p, 2) as TrackTarget.Embedded
+        val ac3Stream = streams.first { it.index == 2 }
+        // Simulate ExoPlayer skipping TrueHD so AC-3 moved to index 0 and French moved to index 1.
+        val exoGroups = listOf(
+            ExoTrackInfo(id = "2", language = "en", mimeType = "audio/ac3", channelCount = 6, label = "Compatibility AC3"),
+            ExoTrackInfo(id = "3", language = "fr", mimeType = "audio/mp4a-latm", channelCount = 2, label = "French"),
+        )
+        assertEquals(0, TrackMapper.matchEmbeddedGroup(ac3Stream, targetAc3.ordinal, exoGroups))
+    }
+
+    @Test fun `B12 - matchEmbeddedGroup distinguishes identical codec tracks by label and ordinal`() {
+        val main = Fixtures.audio(1, "ac3", language = "eng", channels = 6, title = "Surround 5.1")
+        val commentary = Fixtures.audio(2, "ac3", language = "eng", channels = 2, title = "Director Commentary")
+        val groups = listOf(
+            ExoTrackInfo(id = "1", language = "en", mimeType = "audio/ac3", channelCount = 6, label = "Surround 5.1"),
+            ExoTrackInfo(id = "2", language = "en", mimeType = "audio/ac3", channelCount = 2, label = "Director Commentary"),
+        )
+        assertEquals(0, TrackMapper.matchEmbeddedGroup(main, 0, groups))
+        assertEquals(1, TrackMapper.matchEmbeddedGroup(commentary, 1, groups))
     }
 }

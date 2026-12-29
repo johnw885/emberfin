@@ -1,5 +1,7 @@
 package com.johnw.emberfin.data
 
+import com.johnw.emberfin.data.db.SeriesTracksDao
+import com.johnw.emberfin.data.db.SeriesTracksKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,8 @@ class SessionManager(
     scope: CoroutineScope,
     /** A removed or expired profile's cached screens are deleted from here. */
     private val rowCache: RowCache? = null,
+    private val seriesTracks: SeriesTracksDao? = null,
+    private val onProfileCleared: (suspend (String) -> Unit)? = null,
 ) {
     private val _current = MutableStateFlow<ActiveSession?>(null)
     val current: StateFlow<ActiveSession?> = _current.asStateFlow()
@@ -136,7 +140,7 @@ class SessionManager(
     /** Signs a profile out on this device (and tells the server to end its session, best effort). */
     suspend fun remove(account: Account) {
         withContext(Dispatchers.IO) {
-            runCatching { factory.create(account.serverUrl, account.accessToken).sessionApi.reportSessionEnded() }
+            runCatchingCancellable { factory.create(account.serverUrl, account.accessToken).sessionApi.reportSessionEnded() }
         }
         store.remove(account.key)
         forgetCache(account)
@@ -147,7 +151,7 @@ class SessionManager(
     }
 
     private suspend fun forgetCache(account: Account) {
-        rowCache?.let { cache -> runCatching { cache.clearProfile(account.key) }.onFailure { if (it is CancellationException) throw it } }
+        clearProfileData(account.key, rowCache, seriesTracks, onProfileCleared)
     }
 
     suspend fun rememberServer(url: String) = store.setLastServer(url)
@@ -159,7 +163,7 @@ class SessionManager(
     private suspend fun migrateLegacy() {
         val old = legacy.legacySession ?: return
         val account = withContext(Dispatchers.IO) {
-            runCatching {
+            runCatchingCancellable {
                 val api = factory.create(old.serverUrl, old.accessToken)
                 val info = api.systemApi.getPublicSystemInfo().content
                 val me = api.userApi.getCurrentUser().content
@@ -172,6 +176,23 @@ class SessionManager(
         } ?: return // Server unreachable: try again next launch.
         store.upsertAndActivate(account)
         legacy.clearLegacySession()
+    }
+
+    internal companion object {
+        suspend fun clearProfileData(
+            profileKey: String,
+            rowCache: RowCache?,
+            seriesTracks: SeriesTracksDao?,
+            onProfileCleared: (suspend (String) -> Unit)?,
+        ) {
+            rowCache?.let { cache -> runCatchingCancellable { cache.clearProfile(profileKey) } }
+            seriesTracks?.let { dao ->
+                withContext(Dispatchers.IO) {
+                    runCatchingCancellable { dao.deletePrefix(SeriesTracksKeys.likePrefix(profileKey)) }
+                }
+            }
+            onProfileCleared?.let { clear -> runCatchingCancellable { clear(profileKey) } }
+        }
     }
 }
 

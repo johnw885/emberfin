@@ -85,7 +85,12 @@ class SegmentController(
         val start = nextUpStartMs
         if (start != null && positionMs >= start) {
             if (!nextUpCancelled && !nextFired) {
-                val anchor = nextUpAnchorMs ?: positionMs.also { nextUpAnchorMs = it }
+                var anchor = nextUpAnchorMs ?: positionMs.also { nextUpAnchorMs = it }
+                // B3: Rewinding inside the Outro must not push remainingMs above nextUpCountdownMs.
+                if (positionMs < anchor) {
+                    anchor = positionMs
+                    nextUpAnchorMs = positionMs
+                }
                 if (!settings.autoplayNext) {
                     ui = SegmentUi.NextUp(null, settings.nextUpCountdownMs)
                     return null

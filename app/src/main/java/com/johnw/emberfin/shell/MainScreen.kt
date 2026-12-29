@@ -46,6 +46,8 @@ import com.johnw.emberfin.browse.RefreshOnUserData
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.data.LibraryRepository
+import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.home.HomeScreen
 import com.johnw.emberfin.home.HomeViewModel
 import com.johnw.emberfin.library.GridKind
@@ -55,6 +57,7 @@ import com.johnw.emberfin.library.LibraryTabScreen
 import com.johnw.emberfin.library.LibraryTabViewModel
 import com.johnw.emberfin.nav.AppNavigator
 import com.johnw.emberfin.ui.Art
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,30 +69,52 @@ import kotlinx.coroutines.flow.stateIn
 import com.johnw.emberfin.data.SessionManager
 import kotlinx.coroutines.launch
 import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.CollectionType
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+
+/** View classification helpers (compatible with Worker 1's LibraryRepository extensions). */
+internal object LibraryViews {
+    fun isMixed(view: BaseItemDto): Boolean =
+        view.collectionType == null || view.collectionType == CollectionType.UNKNOWN || view.collectionType == CollectionType.FOLDERS
+
+    fun isMusicVideos(view: BaseItemDto): Boolean = view.collectionType == CollectionType.MUSICVIDEOS
+
+    fun tabsFor(views: List<BaseItemDto>): List<Tab> = buildList {
+        add(Tab.Home)
+        if (views.any { LibraryRepository.isShows(it) || isMixed(it) }) add(Tab.Shows)
+        if (views.any { LibraryRepository.isMovies(it) || isMixed(it) }) add(Tab.Movies)
+        add(Tab.MyList)
+        if (views.any(LibraryRepository::isHomeVideos)) add(Tab.HomeVideos)
+        if (views.any(::isMusicVideos)) add(Tab.MusicVideos)
+    }
+}
 
 /** Which tabs exist depends on the libraries the profile can see. */
 class MainViewModel(private val library: LibraryRepository, val session: ActiveSession, sessions: SessionManager) : ViewModel() {
     private val _tabs = MutableStateFlow(listOf(Tab.Home, Tab.Shows, Tab.Movies, Tab.MyList))
-    /** Kids profiles get a simpler shell: no Home Videos tab and no Settings. */
+    /** Kids profiles get a simpler shell: no Home Videos / Music Videos tabs and no Settings. */
     val kids: StateFlow<Boolean> = sessions.lock(session.account).map { it.kids }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
-    val tabs: StateFlow<List<Tab>> = combine(_tabs, kids) { t, k -> if (k) t - Tab.HomeVideos else t }
+    val tabs: StateFlow<List<Tab>> = combine(_tabs, kids) { t, k -> if (k) t - Tab.HomeVideos - Tab.MusicVideos else t }
         .stateIn(viewModelScope, SharingStarted.Eagerly, _tabs.value)
 
     val profileName: String = session.account.userName.ifBlank { "Profile" }
     val profileArt: Art? = ImageUrls.user(session.api, session.userId, session.account.imageTag)?.let { Art(it.url) }
 
+    @Volatile private var viewsLoaded = false
+    private var viewsJob: Job? = null
+
     init {
-        viewModelScope.launch {
-            val views = runCatching { library.views(session) }.getOrNull() ?: return@launch
-            _tabs.value = buildList {
-                add(Tab.Home)
-                if (views.any(LibraryRepository::isShows)) add(Tab.Shows)
-                if (views.any(LibraryRepository::isMovies)) add(Tab.Movies)
-                add(Tab.MyList)
-                if (views.any(LibraryRepository::isHomeVideos)) add(Tab.HomeVideos)
-            }
+        refreshViews()
+    }
+
+    fun refreshViews(force: Boolean = false) {
+        if (viewsLoaded && !force) return
+        if (viewsJob?.isActive == true) return
+        viewsJob = viewModelScope.launch {
+            val views = runCatchingCancellable { library.views(session) }.getOrNull() ?: return@launch
+            viewsLoaded = true
+            _tabs.value = LibraryViews.tabsFor(views)
         }
     }
 }
@@ -117,7 +142,7 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     // tile menu). Changes to watched state, resume points or My List (here, in the player or on
     // another client) reload a tab through RefreshOnUserData instead.
     val reload = remember { mutableIntStateOf(0) }
-    val bumpReload = remember { { reload.intValue += 1 } }
+    val bumpReload = remember { { vm.refreshViews(); reload.intValue += 1 } }
     LaunchedEffect(unreachable) {
         if (unreachable) {
             // Keep trying quietly; any answer from the server clears the banner.
@@ -129,7 +154,10 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     }
     var wasUnreachable by remember { mutableStateOf(false) }
     LaunchedEffect(unreachable) {
-        if (wasUnreachable && !unreachable) bumpReload()
+        if (wasUnreachable && !unreachable) {
+            vm.refreshViews(force = true)
+            reload.intValue += 1
+        }
         wasUnreachable = unreachable
     }
 
@@ -161,14 +189,16 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
             tabAlpha.animateTo(1f, tween(260))
         }
     }
+    val loadedRef = remember { LoadedRef() }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabAlpha.value }.onFocusChanged { contentFocused.value = it.hasFocus }) {
         CompositionLocalProvider(LocalAutoFocus provides autoFocus) {
-        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = actions.open, onChanged = bumpReload) {
+        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = actions.open, onChanged = bumpReload, loaded = { loadedRef.current }) {
         holder.SaveableStateProvider(current.name) {
             when (current) {
                 Tab.Home -> {
                     val home: HomeViewModel = koinViewModel(key = "home")
+                    loadedRef.current = home.loaded
                     val homeActions = remember(actions, home) { actions.withList(home::toggleMyList) }
                     RefreshOnUserData(home.loaded, home::refresh)
                     ReloadOn(reload.intValue, home::refresh)
@@ -176,14 +206,20 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
                 }
                 Tab.Shows, Tab.Movies -> {
                     val lib: LibraryTabViewModel = koinViewModel(key = current.name) { parametersOf(current) }
+                    loadedRef.current = lib.loaded
                     val libActions = remember(actions, lib) { actions.withList(lib::toggleMyList) }
                     RefreshOnUserData(lib.loaded, lib::refresh)
                     ReloadOn(reload.intValue, lib::refresh)
                     LibraryTabScreen(lib, libActions)
                 }
-                Tab.MyList, Tab.HomeVideos -> {
-                    val kind = if (current == Tab.MyList) GridKind.MyList else GridKind.HomeVideos
+                Tab.MyList, Tab.HomeVideos, Tab.MusicVideos -> {
+                    val kind = when (current) {
+                        Tab.MyList -> GridKind.MyList
+                        Tab.HomeVideos -> GridKind.HomeVideos
+                        else -> GridKind.MusicVideos
+                    }
                     val grid: GridViewModel = koinViewModel(key = kind.name) { parametersOf(kind) }
+                    loadedRef.current = grid.loaded
                     RefreshOnUserData(grid.loaded, grid::refresh)
                     ReloadOn(reload.intValue, grid::refresh)
                     GridScreen(grid, onOpen = actions.open, onPlay = actions.play)
@@ -250,12 +286,16 @@ private fun ReloadOn(tick: Int, refresh: () -> Unit) {
     LaunchedEffect(tick) { if (tick > 0) refresh() }
 }
 
+private class LoadedRef {
+    var current: UserDataVersion.Loaded? = null
+}
+
 /** "Can't reach the server" with a Retry button; the rows already on screen (or cached) stay usable. */
 @Composable
 private fun OfflineBanner(server: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier
-            .padding(bottom = 22.dp)
+            .padding(bottom = 28.dp)
             .background(Color(0xF01B1D22), RoundedCornerShape(10.dp))
             .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

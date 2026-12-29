@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.johnw.emberfin.data.ActiveSession
@@ -47,16 +48,35 @@ fun itemMenuAction(item: BaseItemDto, inMyList: (BaseItemDto) -> Boolean): (() -
  * change, so the screen reloads its rows (Continue Watching and Next Up included); every other
  * screen reloads through [UserDataVersion] when it's back on screen.
  */
+internal fun applyItemMenuChange(
+    versions: UserDataVersion,
+    loaded: UserDataVersion.Loaded?,
+    onChanged: () -> Unit,
+    recordLocal: (Long) -> Unit = { EchoSuppressor.recordLocal(it) },
+) {
+    if (loaded != null) {
+        versions.bumpFrom(loaded)
+        recordLocal(versions.version.value)
+        onChanged()
+    } else {
+        versions.bump()
+        recordLocal(versions.version.value)
+    }
+}
+
 @Composable
 fun ItemMenuHost(
     session: ActiveSession,
     onOpen: (BaseItemDto) -> Unit,
     onChanged: () -> Unit,
+    loaded: () -> UserDataVersion.Loaded? = { null },
     content: @Composable () -> Unit,
 ) {
     val library: LibraryRepository = koinInject()
     val versions: UserDataVersion = koinInject()
     val scope = rememberCoroutineScope()
+    val currentLoaded by rememberUpdatedState(loaded)
+    val currentOnChanged by rememberUpdatedState(onChanged)
     var menuFor by remember { mutableStateOf<ItemMenuTarget?>(null) }
     var confirmFor by remember { mutableStateOf<BaseItemDto?>(null) }
 
@@ -64,8 +84,7 @@ fun ItemMenuHost(
         scope.launch {
             try {
                 block()
-                versions.bump()
-                onChanged()
+                applyItemMenuChange(versions, currentLoaded(), currentOnChanged)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

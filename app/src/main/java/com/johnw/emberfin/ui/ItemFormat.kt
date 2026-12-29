@@ -150,12 +150,12 @@ object ItemFormat {
 
     /**
      * Quality badges from the first media source: 4K/HD, Dolby Vision / HDR10+ / HDR10 / HLG,
-     * Atmos, 5.1 and CC. TrueHD/DTS tracks are ignored (Emberfin never plays them).
+     * Atmos, 5.1 and CC.
      */
     fun badges(item: BaseItemDto): List<String> {
         val streams = item.mediaSources?.firstOrNull()?.mediaStreams ?: item.mediaStreams ?: return emptyList()
         val video = streams.firstOrNull { it.type == MediaStreamType.VIDEO }
-        val audio = streams.filter { it.type == MediaStreamType.AUDIO && !AudioTrackPolicy.isBanned(it.codec) }
+        val audio = streams.filter { it.type == MediaStreamType.AUDIO }
         return buildList {
             val w = video?.width ?: 0
             if (w >= 3200) add("4K") else if (w >= 1200) add("HD")
@@ -167,7 +167,7 @@ object ItemFormat {
                 else -> if (range.startsWith("DOVI")) add("HDR10")
             }
             val atmos = audio.any { a ->
-                listOf(a.profile, a.title, a.displayTitle).any { it?.contains("Atmos", ignoreCase = true) == true }
+                AudioTrackPolicy.isAtmos(a) || a.title?.contains("Atmos", ignoreCase = true) == true
             }
             if (atmos) add("Atmos")
             if (audio.any { (it.channels ?: 0) >= 6 }) add("5.1")

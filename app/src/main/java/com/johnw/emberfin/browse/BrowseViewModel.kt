@@ -7,6 +7,7 @@ import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.data.isUnreachable
+import com.johnw.emberfin.data.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -55,12 +56,15 @@ abstract class BrowseViewModel(
         detailCache[key]?.let { return it }
         if (pending.add(key)) {
             viewModelScope.launch {
-                runCatching { library.item(session, item.id) }.onSuccess {
-                    detailCache[key] = it
-                    detailOrder.addLast(key)
-                    while (detailOrder.size > DETAIL_CACHE_SIZE) detailCache.remove(detailOrder.removeFirst())
+                try {
+                    runCatchingCancellable { library.item(session, item.id) }.onSuccess {
+                        detailCache[key] = it
+                        detailOrder.addLast(key)
+                        while (detailOrder.size > DETAIL_CACHE_SIZE) detailCache.remove(detailOrder.removeFirst())
+                    }
+                } finally {
+                    pending.remove(key)
                 }
-                pending.remove(key)
             }
         }
         return null
@@ -75,9 +79,14 @@ abstract class BrowseViewModel(
         val target = !inMyList(item)
         listOverrides[key] = target
         viewModelScope.launch {
-            runCatching { library.setFavorite(session, item.id, target) }
-                .onSuccess { listOverrides[key] = it; versions.bumpFrom(loaded); onMyListChanged() }
-                .onFailure { if (it !is CancellationException) listOverrides[key] = !target }
+            runCatchingCancellable { library.setFavorite(session, item.id, target) }
+                .onSuccess {
+                    listOverrides[key] = it
+                    versions.bumpFrom(loaded)
+                    EchoSuppressor.recordLocal(versions.version.value)
+                    onMyListChanged()
+                }
+                .onFailure { listOverrides[key] = !target }
         }
     }
 

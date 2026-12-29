@@ -35,7 +35,16 @@ class PlaybackNegotiatorTest {
         assertEquals(PlayMethod.TRANSCODE, plan.playMethod)
         assertEquals("$base/videos/x/master.m3u8?a=1", plan.url)
         assertEquals(PlaybackTier.DIRECT_STREAM, plan.tier)
+        assertEquals("mp4", plan.hlsContainer)
         assertTrue(plan.isTranscoding)
+    }
+
+    @Test fun `hlsContainer records SegmentContainer from transcoding URL or request`() {
+        val tsSrc = source(directPlay = false, transcodingUrl = "/videos/x/master.m3u8?SegmentContainer=ts")
+        val tsPlan = PlaybackNegotiator.decide(response(tsSrc), request.copy(hlsContainer = "ts"), base, staticUrl)
+        assertEquals("ts", tsPlan.hlsContainer)
+        val directPlan = PlaybackNegotiator.decide(response(source()), request, base, staticUrl)
+        assertNull(directPlan.hlsContainer)
     }
 
     @Test fun `fallback tier ignores direct play support`() {

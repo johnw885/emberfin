@@ -5,12 +5,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.BasicSecureTextField
@@ -32,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -45,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.Text
 import com.johnw.emberfin.BuildConfig
+import com.johnw.emberfin.browse.stopHorizontalExit
 import com.johnw.emberfin.data.AuthRepository
 import com.johnw.emberfin.data.QuickConnectState
 import com.johnw.emberfin.data.ServerInfo
@@ -52,7 +58,10 @@ import com.johnw.emberfin.data.ServerRepository
 import com.johnw.emberfin.data.ServerVersions
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.data.UnsupportedServerException
+import com.johnw.emberfin.data.isUnreachable
+import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.ui.ActionButton
+import com.johnw.emberfin.ui.Dimens
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinType
 import com.johnw.emberfin.ui.Wordmark
@@ -64,6 +73,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.koin.compose.viewmodel.koinViewModel
 
 sealed interface AddStep {
@@ -94,6 +104,7 @@ class AddProfileViewModel(
     private val _state = MutableStateFlow(AddState())
     val state: StateFlow<AddState> = _state.asStateFlow()
     private var job: Job? = null
+    private val usersByServer = mutableMapOf<String, List<String>>()
 
     init {
         viewModelScope.launch {
@@ -101,7 +112,7 @@ class AddProfileViewModel(
             _state.update { if (it.url.isEmpty()) it.copy(url = url) else it }
         }
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 servers.discoverLocal().collect { found ->
                     val server = LocalServer(name = found.name ?: "Jellyfin", address = found.address ?: return@collect)
                     _state.update { s -> if (s.local.any { it.address == server.address }) s else s.copy(local = s.local + server) }
@@ -118,6 +129,7 @@ class AddProfileViewModel(
                 .onSuccess { info ->
                     sessions.rememberServer(info.url)
                     val users = servers.publicUsers(info.url).mapNotNull { it.name }
+                    usersByServer[info.id] = users
                     _state.update { it.copy(step = AddStep.Method(info, users), busy = false) }
                 }
                 .onFailure { e ->
@@ -170,7 +182,7 @@ class AddProfileViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(busy = false, error = "Sign-in failed. Check the username and password.") }
+                _state.update { it.copy(busy = false, error = signInErrorMessage(e)) }
             }
         }
     }
@@ -181,8 +193,8 @@ class AddProfileViewModel(
         val s = _state.value.step
         _state.update {
             when (s) {
-                is AddStep.QuickConnect -> it.copy(step = AddStep.Method(s.server, emptyList()), error = null, busy = false)
-                is AddStep.Password -> it.copy(step = AddStep.Method(s.server, emptyList()), error = null, busy = false)
+                is AddStep.QuickConnect -> it.copy(step = AddStep.Method(s.server, usersByServer[s.server.id].orEmpty()), error = null, busy = false)
+                is AddStep.Password -> it.copy(step = AddStep.Method(s.server, usersByServer[s.server.id].orEmpty()), error = null, busy = false)
                 is AddStep.Method -> it.copy(step = AddStep.Server, error = null, busy = false)
                 else -> return false
             }
@@ -190,6 +202,19 @@ class AddProfileViewModel(
         return true
     }
 }
+
+/** Classifies a sign-in failure so network, server, permission, and credential errors read accurately. */
+internal fun signInErrorMessage(status: Int?, unreachable: Boolean, detail: String? = null): String = when {
+    unreachable -> "Can't reach the server. Check the connection and try again."
+    status == 403 -> "This account isn't allowed to sign in here (403)."
+    status != null && status in 500..599 -> "The server had an error ($status). Try again in a moment."
+    status == 400 || status == 401 -> "Sign-in failed. Check the username and password."
+    status != null -> "Sign-in failed (HTTP $status)."
+    else -> "Sign-in failed${detail?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "."}"
+}
+
+internal fun signInErrorMessage(e: Throwable): String =
+    signInErrorMessage((e as? InvalidStatusException)?.status, e.isUnreachable(), e.message)
 
 @Composable
 fun AddProfileScreen(firstRun: Boolean, onDone: () -> Unit, onBack: () -> Unit, expiredUser: String? = null, vm: AddProfileViewModel = koinViewModel()) {
@@ -242,9 +267,13 @@ private fun ServerStep(state: AddState, firstRun: Boolean, onConnect: (String) -
     if (state.local.isNotEmpty()) {
         Spacer(Modifier.height(26.dp))
         Text("Servers on your network", style = EmberfinType.meta, color = Emberfin.colors.muted)
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            state.local.forEach { server ->
+        Spacer(Modifier.height(6.dp))
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().focusRestorer().stopHorizontalExit(),
+            contentPadding = PaddingValues(horizontal = Dimens.ScreenPadding, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        ) {
+            items(state.local, key = { it.address }) { server ->
                 ActionButton(server.name, onClick = { url.setTextAndPlaceCursorAtEnd(server.address); onConnect(server.address) })
             }
         }
@@ -266,9 +295,15 @@ private fun MethodStep(step: AddStep.Method, vm: AddProfileViewModel) {
     if (step.users.isNotEmpty()) {
         Spacer(Modifier.height(22.dp))
         Text("Or pick a user", style = EmberfinType.meta, color = Emberfin.colors.muted)
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            step.users.forEach { name -> ActionButton(name, onClick = { vm.password(step.server, name) }) }
+        Spacer(Modifier.height(6.dp))
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().focusRestorer().stopHorizontalExit(),
+            contentPadding = PaddingValues(horizontal = Dimens.ScreenPadding, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        ) {
+            items(step.users, key = { it }) { name ->
+                ActionButton(name, onClick = { vm.password(step.server, name) })
+            }
         }
     }
 }
