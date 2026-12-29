@@ -73,6 +73,19 @@ object FallbackPolicy {
         }
     }
 
+    /**
+     * The codecs to decode from now on, when the error is the audio output refusing one the user
+     * forced through in [AudioOutputMode.MANUAL]; empty for any other error. The same stream is
+     * then retried with them decoded, before the chain above changes the stream itself.
+     */
+    fun failedPassthrough(errorCode: Int, audioMime: String?, settings: PlaybackSettings): Set<String> {
+        if (settings.audioOutputMode != AudioOutputMode.MANUAL) return emptySet()
+        if (errorCode != ERROR_AUDIO_TRACK_INIT_FAILED && errorCode != ERROR_AUDIO_TRACK_WRITE_FAILED) return emptySet()
+        val codecs = ManualPassthrough.codecsFor(audioMime)
+        val forced = settings.passthroughCodecs.toCodecSet() - settings.failedPassthrough
+        return if (codecs.any { it in forced }) codecs else emptySet()
+    }
+
     /** A decoder, audio-output or container error: the kind a simpler stream can fix. */
     fun qualifies(errorCode: Int): Boolean = errorCode in FALLBACK_ERRORS
 

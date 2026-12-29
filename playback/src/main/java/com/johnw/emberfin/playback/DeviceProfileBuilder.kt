@@ -102,7 +102,7 @@ class DeviceProfileBuilder(
             }
         }
         AudioOutputMode.MANUAL -> {
-            val selected = passthroughCodecs.toCodecSet()
+            val selected = passthroughCodecs.toCodecSet() - (audioPolicy.failedPassthrough - audioPolicy.decodedInstead)
             val nonSurround = if (ffmpegEnabled) {
                 BASE_MANUAL_NON_SURROUND_CODECS
             } else {
@@ -117,7 +117,7 @@ class DeviceProfileBuilder(
     private fun transcodeAudioCodecs(directAudio: List<String>): List<String> = when (outputMode) {
         AudioOutputMode.OPTICAL_AC3 -> listOf("ac3", "aac")
         AudioOutputMode.MANUAL -> {
-            val allowed = passthroughCodecs.toCodecSet() + "aac"
+            val allowed = passthroughCodecs.toCodecSet() - audioPolicy.failedPassthrough + "aac"
             listOf("eac3", "ac3", "aac").filter { it in allowed }.ifEmpty { listOf("aac") }
         }
         AudioOutputMode.AUTO, AudioOutputMode.DECODE_PCM -> {

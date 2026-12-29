@@ -216,7 +216,7 @@ fun BoxScope.TrackMenu(state: PlayerUiState, subtitleOptions: List<TrackOption?>
             .fillMaxHeight()
             .width(820.dp)
             .background(Color(0xF2101418))
-            .padding(horizontal = 40.dp, vertical = 48.dp),
+            .padding(horizontal = 48.dp, vertical = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(32.dp),
     ) {
         TrackColumn(
@@ -293,7 +293,7 @@ fun BoxScope.LoadingBadge(initial: Boolean) {
 
 @Composable
 fun BoxScope.Notice(text: String) {
-    Box(Modifier.align(Alignment.TopEnd).padding(32.dp).background(Color(0xE61B2127), RoundedCornerShape(8.dp)).padding(horizontal = 20.dp, vertical = 12.dp)) {
+    Box(Modifier.align(Alignment.TopEnd).padding(horizontal = 48.dp, vertical = 27.dp).background(Color(0xE61B2127), RoundedCornerShape(8.dp)).padding(horizontal = 20.dp, vertical = 12.dp)) {
         Text(text, color = Color.White, fontSize = 18.sp)
     }
 }

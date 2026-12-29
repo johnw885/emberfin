@@ -25,6 +25,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioCapabilities
@@ -48,6 +49,7 @@ import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PlayMethod
 import org.jellyfin.sdk.model.api.VideoRangeType
+import java.util.IdentityHashMap
 import java.util.Locale
 
 /**
@@ -84,6 +86,9 @@ class PlaybackController(
 
         /** Previous item requested via MediaSession / HDMI-CEC (B14). */
         fun onSessionPrevious() {}
+
+        /** Fast-forward or rewind key, through the MediaSession. */
+        fun onSessionSkip(forward: Boolean) {}
     }
 
     private val main = CoroutineScope(Dispatchers.Main)
@@ -100,9 +105,16 @@ class PlaybackController(
 
     private val audioOutputMode = settings.audioOutputMode
     private val ffmpegAudioEnabled = settings.ffmpegAudioEnabled
-    private val audioPolicy: AudioTrackPolicy = AudioTrackPolicy.from(
-        settings = settings,
-        caps = AndroidDeviceCapabilities.read(context),
+    private val deviceCaps = AndroidDeviceCapabilities.read(context)
+    private val audioAttributes =
+        AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
+    /** The audio settings in use: the user's, plus what [decodeFailedPassthrough] learned. */
+    @Volatile private var audioSettings = settings
+    private var audioPolicy: AudioTrackPolicy = newAudioPolicy()
+
+    private fun newAudioPolicy() = AudioTrackPolicy.from(
+        settings = audioSettings,
+        caps = deviceCaps,
         ffmpegAvailable = ffmpegAudioEnabled &&
             runCatching { androidx.media3.decoder.ffmpeg.FfmpegLibrary.isAvailable() }.getOrDefault(false),
     )
@@ -120,6 +132,16 @@ class PlaybackController(
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                     .build()
+            }
+            if (audioOutputMode == AudioOutputMode.MANUAL) {
+                // Without a context the sink takes these capabilities as they are, not the TV's.
+                @Suppress("DEPRECATION")
+                val sink = DefaultAudioSink.Builder()
+                    .setAudioCapabilities(ManualPassthrough.capabilities(settings.passthroughCodecs, audioAttributes))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                    .build()
+                return ManualAudioSink(sink) { audioSettings.failedPassthrough }
             }
             return DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
@@ -141,17 +163,16 @@ class PlaybackController(
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setRenderersFactory(renderersFactory)
         .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-        .setAudioAttributes(
-            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
-            /* handleAudioFocus = */ true,
-        )
+        .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
         .setSeekBackIncrementMs(10_000)
         .setSeekForwardIncrementMs(10_000)
         .build()
 
     /**
-     * What the MediaSession drives: the player, with play/pause/stop/next/previous going through
+     * What the MediaSession drives: the player, with play/pause/stop/next/previous/skip going through
      * [listener] so media keys follow the screen's rules (the refresh-rate wait, "Are you still watching?").
+     * The player only ever holds one item, so it never offers next/previous itself, and Media3
+     * drops the key for a command that isn't available: they're added here.
      */
     private val sessionPlayer = object : ForwardingPlayer(player) {
         override fun play() = onSessionPlayPause(play = true)
@@ -162,6 +183,34 @@ class PlaybackController(
         override fun seekToNextMediaItem() = listener.onSessionNext()
         override fun seekToPrevious() = listener.onSessionPrevious()
         override fun seekToPreviousMediaItem() = listener.onSessionPrevious()
+        override fun seekForward() = listener.onSessionSkip(forward = true)
+        override fun seekBack() = listener.onSessionSkip(forward = false)
+
+        override fun getAvailableCommands(): Player.Commands = withNextPrevious(super.getAvailableCommands())
+        override fun isCommandAvailable(command: Int): Boolean =
+            command in NEXT_PREVIOUS_COMMANDS || super.isCommandAvailable(command)
+
+        /** Follows each listener and corrects the commands it was just told about. */
+        private val corrections = IdentityHashMap<Player.Listener, Player.Listener>()
+
+        override fun addListener(listener: Player.Listener) {
+            super.addListener(listener)
+            if (listener in corrections) return
+            val correction = object : Player.Listener {
+                override fun onAvailableCommandsChanged(availableCommands: Player.Commands) =
+                    listener.onAvailableCommandsChanged(withNextPrevious(availableCommands))
+            }
+            corrections[listener] = correction
+            super.addListener(correction)
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            super.removeListener(listener)
+            corrections.remove(listener)?.let { super.removeListener(it) }
+        }
+
+        private fun withNextPrevious(commands: Player.Commands): Player.Commands =
+            commands.buildUpon().addAll(*NEXT_PREVIOUS_COMMANDS).build()
     }
 
     private val mediaSession: MediaSession = MediaSession.Builder(context, sessionPlayer)
@@ -396,6 +445,20 @@ class PlaybackController(
         player.prepare()
     }
 
+    /**
+     * The audio settings to go on with when [error] is the TV refusing a codec that MANUAL mode
+     * forced through: from the next [load] it's decoded instead. Null = some other error.
+     */
+    fun decodeFailedPassthrough(error: PlaybackException): PlaybackSettings? {
+        val mime = (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType ?: player.audioFormat?.sampleMimeType
+        val failed = FallbackPolicy.failedPassthrough(error.errorCode, mime, audioSettings)
+        if (failed.isEmpty()) return null
+        Log.w(TAG, "Passthrough of $mime failed: decoding it instead")
+        audioSettings = audioSettings.copy(failedPassthrough = audioSettings.failedPassthrough + failed)
+        audioPolicy = newAudioPolicy()
+        return audioSettings
+    }
+
     /** Switches audio inside the current stream. False = the stream doesn't carry it or requires server transcode; renegotiate. */
     fun selectAudio(index: Int): Boolean {
         val current = plan ?: return false
@@ -554,6 +617,10 @@ class PlaybackController(
     private companion object {
         const val TAG = "PlaybackController"
         var sessionCounter = 0
+        val NEXT_PREVIOUS_COMMANDS = intArrayOf(
+            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        )
     }
 }
 

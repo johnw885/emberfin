@@ -42,7 +42,13 @@ class AudioTrackPolicy(
     private val ffmpegAvailable: Boolean = true,
     private val deviceAudioCodecs: Set<String> = DEFAULT_DEVICE_AUDIO_CODECS,
     private val atmosPassthrough: Boolean = true,
+    /** MANUAL: codecs whose passthrough failed (see [PlaybackSettings.failedPassthrough]). */
+    internal val failedPassthrough: Set<String> = emptySet(),
 ) {
+    /** The [failedPassthrough] codecs the TV can decode itself; the server transcodes the others. */
+    internal val decodedInstead: Set<String> =
+        if (ffmpegAvailable) failedPassthrough intersect FFMPEG_DECODABLE_CODECS else emptySet()
+
     /**
      * Codecs allowed in Jellyfin's `DirectPlayProfile` for the given [available] device codecs
      * and active [outputMode], sorted by preference.
@@ -79,6 +85,7 @@ class AudioTrackPolicy(
                 addAll(LPCM_CODECS)
                 if (!ffmpegAvailable) removeAll(FFMPEG_ONLY_CODECS)
                 addAll(passthroughCodecs.map(::normalizeCodec))
+                addAll(decodedInstead)
             }
         }
         return allowed.distinct().sortedWith(
@@ -105,6 +112,7 @@ class AudioTrackPolicy(
                 else -> AudioPlaybackMode.SERVER_TRANSCODE
             }
             AudioOutputMode.MANUAL -> when {
+                codec in decodedInstead -> AudioPlaybackMode.DECODE_ON_TV
                 codec in normalizedPassthrough -> AudioPlaybackMode.DIRECT
                 codec in LPCM_CODECS -> AudioPlaybackMode.DIRECT
                 codec in BASE_NON_SURROUND_CODECS && (codec in deviceAudioCodecs || (ffmpegAvailable && codec in FFMPEG_DECODABLE_CODECS)) ->
@@ -217,7 +225,7 @@ class AudioTrackPolicy(
                     if (settings.preferAtmos && "eac3" in caps.passthroughCodecs) add("eac3")
                 }
                 AudioOutputMode.DECODE_PCM -> emptySet()
-                AudioOutputMode.MANUAL -> settings.passthroughCodecs.toCodecSet()
+                AudioOutputMode.MANUAL -> settings.passthroughCodecs.toCodecSet() - settings.failedPassthrough
             }
             val effectiveAtmosPassthrough = when (settings.audioOutputMode) {
                 AudioOutputMode.AUTO -> caps.atmosPassthrough
@@ -232,6 +240,7 @@ class AudioTrackPolicy(
                 ffmpegAvailable = ffmpegAvailable,
                 deviceAudioCodecs = caps.audioCodecs,
                 atmosPassthrough = effectiveAtmosPassthrough,
+                failedPassthrough = settings.failedPassthrough,
             )
         }
 
