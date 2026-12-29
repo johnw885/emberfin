@@ -84,6 +84,11 @@ class ThemeMusic(private val context: Context, private val sessions: SessionMana
         }
     }
 
+    /** Fades [itemId]'s theme song out, unless another page's has taken over (the new page starts before the old one leaves). */
+    fun stop(itemId: UUID) {
+        if (playing == itemId) stop()
+    }
+
     /** Fades the theme song out and releases its player. Main thread. */
     fun stop() {
         job?.cancel()
@@ -188,14 +193,14 @@ fun ThemeMusicEffect(title: BaseItemDto?, session: ActiveSession) {
                     played = true
                     music.start(itemId)
                 }
-                Lifecycle.Event.ON_STOP -> music.stop()
+                Lifecycle.Event.ON_STOP -> itemId?.let(music::stop)
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            music.stop()
+            itemId?.let(music::stop)
         }
     }
 }

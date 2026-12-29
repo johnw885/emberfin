@@ -1,5 +1,6 @@
 package com.johnw.emberfin.details
 
+import com.johnw.emberfin.ui.ActionButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -49,9 +50,12 @@ import org.koin.core.parameter.parametersOf
 fun PersonScreen(personId: String, nav: AppNavigator, vm: PersonViewModel = koinViewModel(key = "person/$personId") { parametersOf(personId) }) {
     val person by vm.person.collectAsStateWithLifecycle()
     val titles by vm.titles.collectAsStateWithLifecycle()
+    val error by vm.error.collectAsStateWithLifecycle()
     val restore = remember { FocusRequester() }
+    val retry = remember { FocusRequester() }
     BackHandler { nav.back() }
     LaunchedEffect(titles?.isNotEmpty() == true) { if (titles?.isNotEmpty() == true) runCatching { restore.requestFocus() } }
+    LaunchedEffect(error != null) { if (error != null) runCatching { retry.requestFocus() } }
     val api = vm.session.api
 
     LazyVerticalGrid(
@@ -90,9 +94,13 @@ fun PersonScreen(personId: String, nav: AppNavigator, vm: PersonViewModel = koin
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        titles?.let { if (it.isEmpty()) "Nothing in your library yet." else "In your library" } ?: "Loading…",
+                        error ?: titles?.let { if (it.isEmpty()) "Nothing in your library yet." else "In your library" } ?: "Loading…",
                         style = EmberfinType.rowTitle, color = Emberfin.colors.onBackground,
                     )
+                    if (error != null) {
+                        Spacer(Modifier.height(12.dp))
+                        ActionButton("Try again", onClick = vm::load, modifier = Modifier.focusRequester(retry))
+                    }
                 }
             }
         }

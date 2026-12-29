@@ -17,6 +17,7 @@ import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.diagnostics.PlaybackErrorLog
 import com.johnw.emberfin.player.SeriesTracks
 import com.johnw.emberfin.remote.RemoteControl
+import com.johnw.emberfin.playback.SerialQueue
 import com.johnw.emberfin.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,8 @@ import org.koin.core.context.startKoin
 class EmberfinApp : Application(), SingletonImageLoader.Factory {
     /** Outlives screens, so a final "stopped" report still goes out after the player closes. */
     val appScope = CoroutineScope(SupervisorJob())
+    /** Playback reports of every stream, in order (see ProgressReporter). */
+    val playbackReports = SerialQueue(appScope)
 
     // Used by the player (Session 2), which builds its ViewModel without Koin's help.
     val clients: JellyfinClientFactory by inject()

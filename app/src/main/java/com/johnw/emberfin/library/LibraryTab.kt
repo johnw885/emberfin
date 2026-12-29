@@ -1,5 +1,6 @@
 package com.johnw.emberfin.library
 
+import com.johnw.emberfin.browse.stopHorizontalExit
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -306,7 +307,7 @@ private fun GridHeader(vm: LibraryTabViewModel, state: LibraryTabState) {
     val q = state.grid.query ?: return
     var dialog by remember { mutableStateOf<String?>(null) }
     Row(
-        Modifier.fillMaxWidth().padding(start = Dimens.ScreenPadding, top = 18.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(start = Dimens.ScreenPadding, top = 18.dp, bottom = 4.dp).stopHorizontalExit(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

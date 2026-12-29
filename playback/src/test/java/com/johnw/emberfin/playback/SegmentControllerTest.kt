@@ -16,7 +16,7 @@ class SegmentControllerTest {
 
     private fun controller(
         segments: List<Segment> = listOf(recap, intro, ad, outro),
-        hasNext: Boolean = true,
+        hasNext: Boolean? = true,
         settings: PlaybackSettings = PlaybackSettings(),
     ) = SegmentController(segments, duration, hasNext, settings)
 
@@ -256,5 +256,28 @@ class SegmentControllerTest {
     @Test fun `no credits panel when an episode comes next or there is no outro`() {
         assertNull(controller(hasNext = true).creditsStartMs)
         assertNull(controller(segments = listOf(intro), hasNext = false).creditsStartMs)
+    }
+
+    @Test fun `until it's known what plays next, intros work and the credits wait`() {
+        val c = controller(hasNext = null)
+        c.update(61_000)
+        assertEquals(SegmentUi.SkipButton(intro), c.ui)
+        assertNull(c.update(2_501_000))
+        assertEquals(SegmentUi.None, c.ui)
+        assertNull(c.onEnded())
+        c.hasNext = true
+        c.update(2_502_000)
+        assertEquals(SegmentUi.NextUp(10_000, 10_000), c.ui)
+    }
+
+    @Test fun `learning what plays next keeps a dismissed skip button dismissed`() {
+        val c = controller(hasNext = null)
+        c.update(61_000)
+        c.onBack()
+        c.hasNext = false
+        c.update(62_000)
+        assertEquals(SegmentUi.None, c.ui)
+        c.update(2_501_000)
+        assertEquals(SegmentUi.Credits, c.ui)
     }
 }

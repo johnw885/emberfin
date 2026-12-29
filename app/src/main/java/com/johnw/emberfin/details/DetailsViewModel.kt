@@ -68,6 +68,11 @@ class DetailsViewModel(
     /** The user-data version on screen; the screen reloads when it's behind. */
     val loaded = UserDataVersion.Loaded()
 
+    /** An episode's page: that episode stays on Play until something of the series was watched (see [reloadTarget]). */
+    private var stayOnOpened = true
+    private var openedPlayed: Boolean? = null
+    private var seriesNext: BaseItemDto? = null
+
     /** Key of the element focused last ("play", "ep:<id>", "sim:<id>", "cast:<id>"), restored on return. */
     var focusKey: String = "play"
 
@@ -96,15 +101,17 @@ class DetailsViewModel(
                     val target = when {
                         !isSeries -> title.takeUnless { it.type == BaseItemKind.SEASON }
                         opened.type == BaseItemKind.EPISODE && _state.value.playTarget == null -> opened
-                        else -> seriesTarget(title.id)
+                        else -> reloadTarget(opened, title.id)
                     }
                     val seasons = seasonsLoad.await()
+                    val before = _state.value
                     val seasonIndex = pickSeasonIndex(
                         opened = opened,
                         target = target,
                         seasons = seasons,
-                        previousIndex = _state.value.seasonIndex,
-                        firstLoad = _state.value.seasons.isEmpty(),
+                        previousIndex = before.seasonIndex,
+                        firstLoad = before.seasons.isEmpty(),
+                        previousTarget = before.playTarget,
                     )
                     _state.update {
                         it.copy(
@@ -116,6 +123,11 @@ class DetailsViewModel(
                         )
                     }
                     if (isSeries && seasons.isNotEmpty()) loadEpisodes(seasonIndex, pickTarget = target == null)
+                    // For the next reload; the page is up already.
+                    if (isSeries && opened.type == BaseItemKind.EPISODE && openedPlayed == null) {
+                        seriesNext = seriesTarget(title.id)
+                        openedPlayed = ItemFormat.played(opened)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -123,6 +135,19 @@ class DetailsViewModel(
                 _state.update { it.copy(error = com.johnw.emberfin.home.loadError("this title", e)) }
             }
         }
+    }
+
+    /**
+     * Play's target after a reload: the series' next episode. An episode's own page only moves on
+     * to it once that changed or the episode was watched; a tile added to My List isn't a reason to.
+     */
+    private suspend fun reloadTarget(opened: BaseItemDto, seriesId: org.jellyfin.sdk.model.UUID): BaseItemDto? {
+        val upcoming = seriesTarget(seriesId)
+        if (opened.type != BaseItemKind.EPISODE || !stayOnOpened) return upcoming
+        val played = openedPlayed
+        val unchanged = played != null && played == ItemFormat.played(opened) && sameProgress(upcoming, seriesNext)
+        if (!unchanged) stayOnOpened = false
+        return if (unchanged) opened else upcoming
     }
 
     /** A series' Play: the half-watched episode or Next Up, whichever was played more recently ([SeriesPlayTarget]). */
@@ -221,10 +246,14 @@ class DetailsViewModel(
     }
 }
 
+/** The same episode at the same point: nothing was watched in between. */
+internal fun sameProgress(a: BaseItemDto?, b: BaseItemDto?): Boolean =
+    a?.id == b?.id && (a?.userData?.playbackPositionTicks ?: 0) == (b?.userData?.playbackPositionTicks ?: 0)
+
 /**
  * Which season tab Details should show: on first load of a Season tile, that season; otherwise
- * the play target's season; otherwise the first real season on first load or the current tab on
- * a reload.
+ * the play target's season; otherwise the first real season. A reload keeps the tab the viewer is
+ * on, unless the play target moved to another season (they watched on).
  */
 internal fun pickSeasonIndex(
     opened: BaseItemDto,
@@ -232,27 +261,37 @@ internal fun pickSeasonIndex(
     seasons: List<BaseItemDto>,
     previousIndex: Int,
     firstLoad: Boolean,
+    previousTarget: BaseItemDto? = null,
 ): Int {
     if (firstLoad && opened.type == BaseItemKind.SEASON) {
         seasons.indexOfFirst { it.id == opened.id }.takeIf { it >= 0 }?.let { return it }
     }
-    target?.seasonId?.let { sid -> seasons.indexOfFirst { it.id == sid } }?.takeIf { it >= 0 }?.let { return it }
+    val moved = firstLoad || target?.seasonId != previousTarget?.seasonId
+    target?.seasonId?.takeIf { moved }?.let { sid -> seasons.indexOfFirst { it.id == sid } }?.takeIf { it >= 0 }?.let { return it }
     return if (firstLoad) ItemFormat.defaultSeasonIndex(seasons)
     else previousIndex.coerceAtMost((seasons.size - 1).coerceAtLeast(0))
 }
 
-class PersonViewModel(private val library: LibraryRepository, val session: ActiveSession, personId: String) : ViewModel() {
+class PersonViewModel(private val library: LibraryRepository, val session: ActiveSession, private val personId: String) : ViewModel() {
     private val _person = MutableStateFlow<BaseItemDto?>(null)
     val person: StateFlow<BaseItemDto?> = _person.asStateFlow()
     private val _titles = MutableStateFlow<List<BaseItemDto>?>(null)
     val titles: StateFlow<List<BaseItemDto>?> = _titles.asStateFlow()
+    private val _error = MutableStateFlow<String?>(null)
+    /** Why the page couldn't load; null while it's fine. */
+    val error: StateFlow<String?> = _error.asStateFlow()
     var lastFocused = 0
 
-    init {
+    init { load() }
+
+    fun load() {
+        _error.value = null
         viewModelScope.launch {
             val id = personId.toUUID()
-            _person.value = runCatchingCancellable { library.item(session, id) }.getOrNull()
-            _titles.value = runCatchingCancellable { library.filmography(session, id) }.getOrDefault(emptyList())
+            runCatchingCancellable {
+                if (_person.value == null) _person.value = library.item(session, id)
+                _titles.value = library.filmography(session, id)
+            }.onFailure { _error.value = com.johnw.emberfin.home.loadError("this person", it as? Exception ?: Exception(it)) }
         }
     }
 }

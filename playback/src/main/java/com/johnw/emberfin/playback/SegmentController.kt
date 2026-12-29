@@ -37,7 +37,8 @@ sealed interface SegmentCommand {
 class SegmentController(
     segments: List<Segment>,
     private val durationMs: Long,
-    private val hasNext: Boolean,
+    /** Whether something plays after this. Null = still being looked up: the credits do nothing until then. */
+    var hasNext: Boolean?,
     private val settings: PlaybackSettings = PlaybackSettings(),
 ) {
     private val segments = segments.filter { it.lengthMs >= MIN_SEGMENT_MS }.sortedBy { it.startMs }
@@ -53,24 +54,21 @@ class SegmentController(
     private var lastPositionMs = 0L
     private var creditsDismissed = false
 
+    /** An Outro that starts implausibly early (a misdetected segment) would cut the episode short. */
+    private val outroStartMs: Long? = this.segments
+        .lastOrNull { action(it) == SegmentAction.NEXT_UP && CreditsWindow.isPlausible(it.startMs, durationMs) }?.startMs
+
     /** Where the next-episode countdown starts, or null when there's no next episode. */
-    val nextUpStartMs: Long? = run {
-        if (!hasNext) return@run null
-        // An Outro that starts implausibly early (a misdetected segment) would cut the episode short.
-        val outro = this.segments.lastOrNull { action(it) == SegmentAction.NEXT_UP && CreditsWindow.isPlausible(it.startMs, durationMs) }
-        outro?.startMs ?: (durationMs - settings.nextUpBeforeEndMs).takeIf { durationMs > 2 * settings.nextUpBeforeEndMs }
-    }
+    val nextUpStartMs: Long?
+        get() = if (hasNext != true) null
+        else outroStartMs ?: (durationMs - settings.nextUpBeforeEndMs).takeIf { durationMs > 2 * settings.nextUpBeforeEndMs }
 
     /**
      * Where the "More like this" panel opens over the credits when there's no next episode:
      * the Outro segment's start, if [CreditsWindow] finds it plausible. Without one the panel only
      * appears when the file ends.
      */
-    val creditsStartMs: Long? = if (hasNext) {
-        null
-    } else {
-        this.segments.lastOrNull { action(it) == SegmentAction.NEXT_UP && CreditsWindow.isPlausible(it.startMs, durationMs) }?.startMs
-    }
+    val creditsStartMs: Long? get() = if (hasNext == false) outroStartMs else null
 
     /** Call on every position tick. Returns a command when playback must change. */
     fun update(positionMs: Long, userSeeking: Boolean = false): SegmentCommand? {
@@ -138,7 +136,7 @@ class SegmentController(
     }
 
     /** "Next Episode" pressed (on the countdown card or in the overlay). */
-    fun onPlayNextPressed(): SegmentCommand? = if (hasNext && !nextFired) playNext() else null
+    fun onPlayNextPressed(): SegmentCommand? = if (hasNext == true && !nextFired) playNext() else null
 
     /** Back while a Skip button or the countdown shows: hide it. Returns false when there was nothing to hide. */
     fun onBack(): Boolean = when (val current = ui) {
@@ -162,7 +160,7 @@ class SegmentController(
 
     /** The file played to its end. */
     fun onEnded(): SegmentCommand? =
-        if (hasNext && settings.autoplayNext && !nextFired && !nextUpCancelled) playNext() else null
+        if (hasNext == true && settings.autoplayNext && !nextFired && !nextUpCancelled) playNext() else null
 
     private fun playNext(): SegmentCommand {
         nextFired = true

@@ -1,5 +1,10 @@
 package com.johnw.emberfin.library
 
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.delay
+import androidx.compose.ui.focus.onFocusChanged
+import com.johnw.emberfin.browse.stopHorizontalExit
+import com.johnw.emberfin.browse.RowsFocusWatch
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -174,6 +179,16 @@ internal fun GridContent(
     LaunchedEffect(state.items.isNotEmpty()) {
         if (state.items.isNotEmpty() && autoFocus()) runCatching { restore.requestFocus() }
     }
+    // The focused tile left the list (removed from My List): the one that took its place gets the
+    // focus, instead of the nav.
+    val gridFocus = remember { RowsFocusWatch() }
+    val focusedId = remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.items) {
+        if (state.items.isEmpty() || gridFocus.focused || !gridFocus.lostRecently()) return@LaunchedEffect
+        if (state.items.any { it.id.toString() == focusedId.value }) return@LaunchedEffect
+        delay(48)
+        runCatching { restore.requestFocus() }
+    }
     Column(Modifier.fillMaxSize().padding(top = top)) {
         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = EmberfinType.headline, color = Emberfin.colors.onBackground, modifier = Modifier.padding(horizontal = Dimens.ScreenPadding))
         when {
@@ -193,7 +208,7 @@ internal fun GridContent(
             contentPadding = PaddingValues(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding, top = 14.dp, bottom = 60.dp),
             horizontalArrangement = Arrangement.spacedBy(Dimens.TileGap),
             verticalArrangement = Arrangement.spacedBy(if (landscape) 14.dp else 16.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().onFocusChanged { gridFocus.update(it.hasFocus) }.stopHorizontalExit(),
         ) {
             itemsIndexed(state.items, key = { _, it -> it.id.toString() }) { i, item ->
                 val m = if (i == lastFocused.coerceAtMost(state.items.lastIndex)) Modifier.focusRequester(restore) else Modifier
@@ -202,7 +217,7 @@ internal fun GridContent(
                         art = art(item, true), title = item.name.orEmpty(),
                         subtitle = ItemFormat.resumeLine(item) ?: item.premiereDate?.toLocalDate()?.toString(), progress = ItemFormat.progress(item),
                         played = ItemFormat.played(item), onLongClick = com.johnw.emberfin.browse.itemMenuAction(item, inMyList),
-                        onClick = { onPlay(item) }, onFocus = { onFocused(i) }, modifier = m,
+                        onClick = { onPlay(item) }, onFocus = { onFocused(i); focusedId.value = item.id.toString() }, modifier = m,
                     )
                 } else {
                     PosterTile(
@@ -210,7 +225,7 @@ internal fun GridContent(
                         progress = ItemFormat.progress(item), played = ItemFormat.played(item), showCaption = true,
                         // A folder can't be watched or shown in My List, so it has no menu.
                         onLongClick = if (isFolderKind(item.type)) null else com.johnw.emberfin.browse.itemMenuAction(item, inMyList),
-                        onClick = { onOpen(item) }, onFocus = { onFocused(i) }, modifier = m,
+                        onClick = { onOpen(item) }, onFocus = { onFocused(i); focusedId.value = item.id.toString() }, modifier = m,
                     )
                 }
             }

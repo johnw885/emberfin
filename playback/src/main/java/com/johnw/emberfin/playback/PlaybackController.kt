@@ -61,8 +61,8 @@ import java.util.Locale
 @OptIn(UnstableApi::class)
 class PlaybackController(
     context: Context,
-    /** Outlives the screen, so the final "stopped" report still goes out. */
-    private val reportScope: CoroutineScope,
+    /** The app's one queue for reports. It outlives the screen, so the final "stopped" report still goes out. */
+    private val reports: SerialQueue,
     private val api: ApiClient,
     authorizationHeader: String,
     settings: PlaybackSettings,
@@ -162,7 +162,7 @@ class PlaybackController(
 
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setRenderersFactory(renderersFactory)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, EmberfinExtractorsFactory()))
         .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
         .setSeekBackIncrementMs(10_000)
         .setSeekForwardIncrementMs(10_000)
@@ -413,7 +413,7 @@ class PlaybackController(
         dvBaseLayerOnly = DolbyVisionPolicy.decodeBaseLayerOnly(plan)
         audioIndex = plan.audioStreamIndex
         subtitleIndex = plan.subtitleStreamIndex?.takeIf { it >= 0 }
-        reporter = ProgressReporter(api, plan, reportScope)
+        reporter = ProgressReporter(api, plan, reports)
         started = false
         audioApplied = false
         subtitleApplied = false
@@ -465,16 +465,21 @@ class PlaybackController(
         val stream = current.streams.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == index }
         val requiresServerTranscode = stream != null && audioPolicy.playbackMode(stream) == AudioPlaybackMode.SERVER_TRANSCODE
         if (TrackMapper.audio(current, index, requiresServerTranscode) is TrackTarget.Renegotiate) return false
+        // Kept only once it applies: until then the old track is what's playing.
+        if (!applyAudio(index)) return false
         audioIndex = index
-        return applyAudio(index).also { if (it) reportProgressNow() }
+        reportProgressNow()
+        return true
     }
 
     /** Switches subtitles (null = off). False = needs a new stream (burn-in or HLS). */
     fun selectSubtitle(index: Int?): Boolean {
         val current = plan ?: return false
         if (TrackMapper.subtitle(current, index) is TrackTarget.Renegotiate) return false
+        if (!applySubtitle(index)) return false
         subtitleIndex = index
-        return applySubtitle(index).also { if (it) reportProgressNow() }
+        reportProgressNow()
+        return true
     }
 
     private fun applyAudio(index: Int?): Boolean {
@@ -483,7 +488,9 @@ class PlaybackController(
         val target = TrackMapper.audio(current, index) as? TrackTarget.Embedded ?: return false
         val stream = current.streams.firstOrNull { it.type == MediaStreamType.AUDIO && it.index == index }
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-        val matched = TrackMapper.matchEmbeddedGroup(stream, target.ordinal, groups.map { it.toTrackInfo() })
+        val matched = TrackMapper.matchEmbeddedGroup(
+            stream, target.ordinal, groups.map { it.toTrackInfo() }, current.embeddedCount(MediaStreamType.AUDIO),
+        )
         val group = matched?.let { groups.getOrNull(it) } ?: return false
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
@@ -500,11 +507,15 @@ class PlaybackController(
             is TrackTarget.Embedded -> {
                 val stream = current.streams.firstOrNull { it.type == MediaStreamType.SUBTITLE && it.index == index }
                 val embeddedGroups = groups.filterNot { g -> g.getTrackFormat(0).id?.contains("jf-sub-") == true }
-                val matched = TrackMapper.matchEmbeddedGroup(stream, target.ordinal, embeddedGroups.map { it.toTrackInfo() })
+                val matched = TrackMapper.matchEmbeddedGroup(
+                    stream, target.ordinal, embeddedGroups.map { it.toTrackInfo() }, current.embeddedCount(MediaStreamType.SUBTITLE),
+                )
                 matched?.let { embeddedGroups.getOrNull(it) }
             }
             TrackTarget.Renegotiate -> return false
         }
+        // Not in the stream after all: leave what's showing alone.
+        if (group == null && index != null && current.burnedSubtitleIndex != index) return false
         val params = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT)
         if (group == null) {
             params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -514,25 +525,32 @@ class PlaybackController(
         }
         player.trackSelectionParameters = params.build()
         if (group == null) _cues.value = emptyList()
-        return index == null || group != null || current.burnedSubtitleIndex == index
+        return true
     }
+
+    private fun StreamPlan.embeddedCount(type: MediaStreamType): Int = streams.count { it.type == type && !it.isExternal }
 
     private fun Tracks.Group.toTrackInfo(): ExoTrackInfo {
         val f = getTrackFormat(0)
+        // Subtitles parsed while loading all say "Media3 cues"; what they were is in `codecs`.
+        val mime = if (f.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) f.codecs else f.sampleMimeType
         return ExoTrackInfo(
             id = f.id,
             language = f.language,
-            mimeType = f.sampleMimeType,
+            mimeType = mime,
             channelCount = f.channelCount.takeIf { it > 0 } ?: 0,
             label = f.label,
         )
     }
 
+    /** Playing, or about to: also while buffering, and during the refresh-rate wait of a stream that will play. */
+    val wantsToPlay: Boolean get() = if (displayHold != null) resumeAfterHold else player.playWhenReady
+
     fun togglePlayPause() {
-        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         // A press during the refresh-rate wait means "play now".
         if (displayHold != null) return endDisplayHold(resume = true)
-        player.playWhenReady = !player.playWhenReady
+        // At the end the player still "wants to play": a press there starts over.
+        setPlaying(player.playbackState == Player.STATE_ENDED || !player.playWhenReady)
     }
 
     private fun onSessionPlayPause(play: Boolean) {
@@ -562,7 +580,7 @@ class PlaybackController(
     private fun onStarted() {
         started = true
         val r = reporter ?: return
-        r.start(player.currentPosition, paused = !player.playWhenReady)
+        r.start(player.currentPosition, paused = !wantsToPlay)
         progressJob?.cancel()
         progressJob = main.launch {
             while (isActive) {
@@ -575,7 +593,9 @@ class PlaybackController(
     private fun reportProgressNow() {
         val r = reporter ?: return
         if (!started || released) return
-        r.progress(player.currentPosition, paused = !player.isPlaying, audioIndex = audioIndex, subtitleIndex = subtitleIndex ?: -1)
+        // Buffering isn't a pause: other clients would show one that nobody asked for.
+        val paused = !wantsToPlay || player.playbackState == Player.STATE_ENDED
+        r.progress(player.currentPosition, paused = paused, audioIndex = audioIndex, subtitleIndex = subtitleIndex ?: -1)
     }
 
     private fun finishReporting(failed: Boolean, onReported: () -> Unit = {}) {

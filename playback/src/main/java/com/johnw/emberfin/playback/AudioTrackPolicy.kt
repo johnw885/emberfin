@@ -102,7 +102,7 @@ class AudioTrackPolicy(
             AudioOutputMode.OPTICAL_AC3 -> when {
                 codec == "ac3" -> AudioPlaybackMode.DIRECT
                 codec == "eac3" && "eac3" in normalizedPassthrough -> AudioPlaybackMode.DIRECT
-                codec in setOf("aac", "mp3") && channels <= 2 -> AudioPlaybackMode.DIRECT
+                codec in OPTICAL_PCM_CODECS && channels <= OPTICAL_PCM_CHANNELS -> AudioPlaybackMode.DIRECT
                 else -> AudioPlaybackMode.SERVER_TRANSCODE
             }
             AudioOutputMode.DECODE_PCM -> when {
@@ -282,13 +282,18 @@ class AudioTrackPolicy(
             return c == "truehd" || c == "mlp" || c == "dca" || c.startsWith("dts")
         }
 
+        /** Decoded to PCM for the optical port, which carries only stereo PCM: with more channels the server makes AC-3 of it. */
+        val OPTICAL_PCM_CODECS = setOf("aac", "mp3")
+        const val OPTICAL_PCM_CHANNELS = 2
+
         fun isAtmos(stream: MediaStream): Boolean =
             stream.audioSpatialFormat == AudioSpatialFormat.DOLBY_ATMOS ||
                 stream.profile?.contains("atmos", ignoreCase = true) == true ||
                 stream.displayTitle?.contains("atmos", ignoreCase = true) == true
 
         fun isCommentary(stream: MediaStream): Boolean =
-            stream.title?.contains("commentary", ignoreCase = true) == true ||
-                stream.displayTitle?.contains("commentary", ignoreCase = true) == true
+            isCommentary(stream.title) || isCommentary(stream.displayTitle)
+
+        fun isCommentary(title: String?): Boolean = title?.contains("commentary", ignoreCase = true) == true
     }
 }

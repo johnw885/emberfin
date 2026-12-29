@@ -1,5 +1,6 @@
 package com.johnw.emberfin.player
 
+import androidx.activity.compose.BackHandler
 import android.view.KeyEvent as AndroidKey
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -166,11 +167,27 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         }
     }
 
-    // The skip pill / next-up card takes focus, unless the user is scrubbing or in the menus.
-    LaunchedEffect(state.segment) {
-        val pill = state.segment is SegmentUi.SkipButton || state.segment is SegmentUi.NextUp
-        if (pill && scrubTarget == null && !menuOpen && !(overlay && focus != PlayerFocus.SEEK_BAR)) focus = PlayerFocus.PILL
-        if (!pill && focus == PlayerFocus.PILL) focus = PlayerFocus.SEEK_BAR
+    // The skip pill / next-up card takes focus when it appears, unless the user is scrubbing, in
+    // the menus or on a button; then it does once they're done. Keyed on which card it is, not on
+    // the countdown, or every tick would take the focus back.
+    val pill: Any? = when (val s = state.segment) {
+        is SegmentUi.SkipButton -> s.segment
+        is SegmentUi.NextUp -> SegmentUi.NextUp::class
+        SegmentUi.Credits, SegmentUi.None -> null
+    }
+    LaunchedEffect(pill, menuOpen) {
+        if (pill != null && scrubTarget == null && !menuOpen && !(overlay && focus != PlayerFocus.SEEK_BAR)) focus = PlayerFocus.PILL
+        if (pill == null && focus == PlayerFocus.PILL) focus = PlayerFocus.SEEK_BAR
+    }
+    LaunchedEffect(overlay) { if (!overlay && pill != null && scrubTarget == null && !menuOpen) focus = PlayerFocus.PILL }
+
+    // A new item is loading: what was being done belonged to the previous one.
+    LaunchedEffect(state.loading) {
+        if (!state.loading) return@LaunchedEffect
+        scrubTarget = null
+        menuOpen = false
+        okPending = false
+        focus = PlayerFocus.SEEK_BAR
     }
 
     LaunchedEffect(state.finished) { if (state.finished) onExit() }
@@ -258,7 +275,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             AndroidKey.KEYCODE_DPAD_DOWN -> episodesRow = EpisodesRow.EPISODES
             AndroidKey.KEYCODE_DPAD_LEFT, AndroidKey.KEYCODE_DPAD_RIGHT -> {
                 val step = if (code == AndroidKey.KEYCODE_DPAD_RIGHT) 1 else -1
-                if (episodesRow == EpisodesRow.SEASONS) vm.showSeason((panel.season + step).coerceIn(0, panel.seasons.lastIndex))
+                if (episodesRow == EpisodesRow.SEASONS) vm.showSeason((panel.season + step).coerceIn(0, panel.seasons.lastIndex.coerceAtLeast(0)))
                 else episodeFocus = (episodeFocus + step).coerceIn(0, (panel.episodes.size - 1).coerceAtLeast(0))
             }
             in OK_KEYS -> when (episodesRow) {
@@ -283,6 +300,30 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         }
     }
 
+    fun onBack() {
+        val post = state.postPlay
+        when {
+            streamInfo != null -> vm.closeStreamInfo()
+            state.error != null -> onExit()
+            state.stillWatching != null -> onExit()
+            menuOpen -> menuOpen = false
+            episodes != null -> vm.closeEpisodes()
+            post != null && post.ended -> onExit()
+            post != null -> vm.dismissSegment()
+            scrubTarget != null -> { scrubTarget = null; vm.userSeeking = false }
+            focus == PlayerFocus.PILL && state.segment != SegmentUi.None -> { vm.dismissSegment(); focus = PlayerFocus.SEEK_BAR }
+            overlay && playing -> { overlay = false; focus = PlayerFocus.SEEK_BAR }
+            else -> onExit()
+        }
+    }
+
+    // Android 16 and later don't send apps the Back key, only this.
+    BackHandler {
+        lastInput = System.currentTimeMillis()
+        vm.onUserInput()
+        onBack()
+    }
+
     fun onKey(ev: KeyEvent): Boolean {
         val native = ev.nativeKeyEvent
         val code = native.keyCode
@@ -290,7 +331,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         if (ev.type == KeyEventType.KeyUp && code in OK_KEYS) {
             val shouldToggle = okPending &&
                 streamInfo == null && !menuOpen && episodes == null &&
-                state.postPlay == null && state.stillWatching == null && state.error == null
+                state.postPlay == null && state.stillWatching == null && state.error == null && !state.loading
             okPending = false
             if (shouldToggle) {
                 vm.controller.togglePlayPause()
@@ -306,19 +347,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         val panel = episodes
         val post = state.postPlay
         if (code == AndroidKey.KEYCODE_BACK) {
-            when {
-                streamInfo != null -> vm.closeStreamInfo()
-                state.error != null -> onExit()
-                state.stillWatching != null -> onExit()
-                menuOpen -> menuOpen = false
-                panel != null -> vm.closeEpisodes()
-                post != null && post.ended -> onExit()
-                post != null -> vm.dismissSegment()
-                scrubTarget != null -> { scrubTarget = null; vm.userSeeking = false }
-                focus == PlayerFocus.PILL && state.segment != SegmentUi.None -> { vm.dismissSegment(); focus = PlayerFocus.SEEK_BAR }
-                overlay && playing -> { overlay = false; focus = PlayerFocus.SEEK_BAR }
-                else -> onExit()
-            }
+            onBack()
             return true
         }
         if (code == AndroidKey.KEYCODE_INFO) {
@@ -332,7 +361,8 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             if (code in OK_KEYS) vm.retry()
             return handled
         }
-        if (!handled) return handled
+        // The player still holds the previous item, which mustn't start or seek again.
+        if (!handled || state.loading) return handled
 
         if (state.stillWatching != null) return true.also { onPromptKey(code) }
         if (panel != null) return true.also { onEpisodesKey(code, panel) }
@@ -340,7 +370,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
 
         if (code == AndroidKey.KEYCODE_CAPTIONS) {
             // Opens the menu on subtitles; there already, the same key closes it.
-            if (native.repeatCount == 0 && !state.loading) {
+            if (native.repeatCount == 0) {
                 if (menuOpen && menuColumn == 1) menuOpen = false else showMenuColumn(1)
             }
             return true
@@ -380,7 +410,9 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 }
             }
             AndroidKey.KEYCODE_DPAD_UP -> {
-                focus = PlayerFocus.SEEK_BAR
+                // Bottom to top: the buttons, the seek bar, the skip pill or next-up card.
+                val toPill = pill != null && (focus == PlayerFocus.PILL || (overlay && focus == PlayerFocus.SEEK_BAR))
+                focus = if (toPill) PlayerFocus.PILL else PlayerFocus.SEEK_BAR
                 showOverlay()
             }
             AndroidKey.KEYCODE_DPAD_DOWN -> {
@@ -447,7 +479,8 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 },
             )
         }
-        if (overlayVisible) PlayerClock()
+        // A notice takes the clock's corner.
+        if (overlayVisible && state.notice == null) PlayerClock()
         // Not over the error panel: a next-up card there would sit frozen (the countdown runs on playback position).
         if (panel == null && post == null && prompt == null && state.error == null) {
             SegmentPills(state, focused = focus == PlayerFocus.PILL, overlayVisible = overlayVisible)

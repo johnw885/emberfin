@@ -1,5 +1,7 @@
 package com.johnw.emberfin.player
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import android.content.Context
 import android.util.Log
 import androidx.annotation.OptIn
@@ -155,7 +157,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private var audioPolicy = AudioTrackPolicy.from(settings, sessionCaps, ffmpegAvailable = ffmpegAvailable)
     private var negotiator = newNegotiator(sessionCaps, audioPolicy)
 
-    val controller = PlaybackController(app, app.appScope, api, authorizationHeader, settings, this)
+    val controller = PlaybackController(app, app.playbackReports, api, authorizationHeader, settings, this)
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
@@ -173,10 +175,12 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private var item: BaseItemDto? = null
     private var next: BaseItemDto? = null
     private var segments: SegmentController? = null
-    private var segmentList: List<Segment> = emptyList()
     private var loadJob: Job? = null
-    private var similarJob: Job? = null
+    /** Skip markers, what's next and "More like this" for the current item (see [loadExtras]). */
+    private var extrasJob: Job? = null
     private var fallbackInProgress = false
+    /** Set once this item's container turned out unreadable here: track changes start from this step, not from direct play again. */
+    private var containerStep: FallbackPolicy.FallbackStep? = null
 
     /** What plays, in order. Next episodes are added as they play, so Previous works. */
     private val queue = PlayQueue(args.queue.map { it.toUUID() }, args.itemId.toUUID(), args.startPositionMs)
@@ -211,7 +215,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private inner class RemoteHost : RemotePlayback.Host {
         override fun onInput() = stillWatching.onInput()
         override val askingStillWatching: Boolean get() = _state.value.stillWatching != null
-        override val skipBlocked: Boolean get() = dialogOpen || _state.value.loading
+        override val loading: Boolean get() = _state.value.loading
+        override val skipBlocked: Boolean get() = dialogOpen || loading
         override fun stop() = _state.update { it.copy(finished = true) }
         override fun continueWatching() = this@PlayerViewModel.continueWatching()
         override fun advance() = this@PlayerViewModel.advance()
@@ -220,11 +225,13 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         override fun selectSubtitle(index: Int?) = this@PlayerViewModel.selectSubtitle(index)
         override fun enqueue(itemIds: List<UUID>, next: Boolean): Boolean = queue.enqueue(itemIds, next)
         override fun onQueueChanged() {
-            val item = item ?: return
+            val playing = queue.current
             viewModelScope.launch {
-                next = findNext(item)
-                rebuildSegments(item, controller.plan)
-                _state.update { it.copy(nextTitle = nextTitle(), nextIsEpisode = nextIsEpisode()) }
+                extrasJob?.join()
+                // While an item loads there's nothing to update: its extras are looked up with the new queue.
+                val item = item?.takeIf { it.id == playing } ?: return@launch
+                val upcoming = findNext(item)
+                if (queue.current == playing && !_state.value.loading) showNext(upcoming)
             }
         }
         override fun ping() = _state.update { it.copy(remotePing = it.remotePing + 1) }
@@ -244,11 +251,15 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     private fun play(itemId: UUID, startMs: Long, audioIndex: Int? = null, subtitleIndex: Int? = null) {
         loadJob?.cancel()
-        similarJob?.cancel()
+        extrasJob?.cancel()
         streamInfoPanel.resetStats()
         segments = null
+        next = null
         similar = null
+        containerStep = null
+        userSeeking = false
         episodesPanel.close()
+        episodesPanel.forget() // Watched state changes as episodes play.
         refreshSessionPolicy()
         if (controller.plan != null) controller.player.playWhenReady = false
         _state.update { PlayerUiState(loading = true, remotePing = it.remotePing) }
@@ -284,14 +295,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                         isEpisode = item.type == BaseItemKind.EPISODE,
                     ).withTracks(plan)
                 }
-                next = findNext(item)
-                // The SDK reads response bodies on the calling thread: never call it from Main.
-                segmentList = runCatching {
-                    withContext(Dispatchers.IO) { api.mediaSegmentApi.getItemSegments(itemId).content.items.map(Segment::from) }
-                }.onFailure { Log.w(TAG, "No media segments", it) }.getOrDefault(emptyList())
-                rebuildSegments(item, plan)
-                _state.update { it.copy(nextTitle = nextTitle(), nextIsEpisode = nextIsEpisode()) }
-                if (next == null) loadSimilar(item)
+                extrasJob = viewModelScope.launch { loadExtras(item, plan) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -300,6 +304,33 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                 _state.update { it.copy(loading = false, error = playLoadError(e), segment = SegmentUi.None) }
             }
         }
+    }
+
+    /**
+     * Skip markers and what plays next (looked up side by side: a film's next can take a while),
+     * then "More like this" when nothing does. A job of its own, because a fallback or a track
+     * change right after the start cancels [loadJob], and these belong to the item, not the stream.
+     */
+    private suspend fun loadExtras(item: BaseItemDto, plan: StreamPlan) = coroutineScope {
+        val upcoming = async { findNext(item) }
+        // The SDK reads response bodies on the calling thread: never call it from Main.
+        val markers = runCatchingCancellable {
+            withContext(Dispatchers.IO) { api.mediaSegmentApi.getItemSegments(item.id).content.items.map(Segment::from) }
+        }.onFailure { Log.w(TAG, "No media segments", it) }.getOrDefault(emptyList())
+        val durationMs = (item.runTimeTicks ?: plan.runTimeTicks ?: 0L) / 10_000
+        segments = SegmentController(markers, durationMs, hasNext = null, settings)
+        showNext(upcoming.await())
+        if (next == null) {
+            // Similar to this title (to the series, for a last episode).
+            val source = item.seriesId?.takeIf { item.type == BaseItemKind.EPISODE } ?: item.id
+            similar = runCatchingCancellable { app.library.similar(session, source, limit = 12) }.getOrDefault(emptyList())
+        }
+    }
+
+    private fun showNext(upcoming: BaseItemDto?) {
+        next = upcoming
+        segments?.hasNext = upcoming != null
+        _state.update { it.copy(nextTitle = nextTitle(), nextIsEpisode = nextIsEpisode()) }
     }
 
     /** Validates an audio stream index requested by a remote client against the item's audio streams. */
@@ -322,20 +353,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private fun nextTitle(): String? = next?.let { n -> titles(n).let { (t, s) -> s ?: t } }
 
     private fun nextIsEpisode(): Boolean = next?.type != BaseItemKind.MOVIE
-
-    private fun rebuildSegments(item: BaseItemDto, plan: StreamPlan?) {
-        val durationMs = (item.runTimeTicks ?: plan?.runTimeTicks ?: 0L) / 10_000
-        segments = SegmentController(segmentList, durationMs, hasNext = next != null, settings)
-    }
-
-    /** "More like this" for the post-play panel: titles similar to this one (to the series, for a last episode). */
-    private fun loadSimilar(item: BaseItemDto) {
-        similarJob?.cancel()
-        similarJob = viewModelScope.launch {
-            val source = item.seriesId?.takeIf { item.type == BaseItemKind.EPISODE } ?: item.id
-            similar = runCatchingCancellable { app.library.similar(session, source, limit = 12) }.getOrDefault(emptyList())
-        }
-    }
 
     private fun PlayerUiState.withTracks(plan: StreamPlan): PlayerUiState = copy(
         audioTracks = audioPolicy.menuTrackEntries(plan.streams).map { entry ->
@@ -397,9 +414,11 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     /** Previous: the queue's previous item near the start, otherwise back to the start of this one. */
     private fun previous() {
-        if (queue.hasPrevious && controller.player.currentPosition < PREVIOUS_WINDOW_MS) {
+        // While an item loads, the player still holds the one before it.
+        val loading = _state.value.loading
+        if (queue.hasPrevious && (loading || controller.player.currentPosition < PREVIOUS_WINDOW_MS)) {
             queue.previous()?.let { play(it, queue.startMs) }
-        } else {
+        } else if (!loading) {
             controller.seekTo(0)
         }
     }
@@ -450,14 +469,17 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     fun selectAudio(index: Int) {
         if (_state.value.audioTracks.none { it.index == index }) return
+        // The track that's already playing: nothing to switch, and asking the server would only restart the stream.
+        if (index == _state.value.selectedAudio) return rememberTracks(audio = index)
         if (controller.selectAudio(index)) {
+            cancelTrackChange()
             _state.update { it.copy(selectedAudio = index) }
             rememberTracks(audio = index)
         } else {
             _state.update { it.copy(selectedAudio = index) }
             renegotiate(
-                tier = PlaybackTier.DIRECT_PLAY,
-                hlsContainer = DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
+                tier = containerStep?.tier ?: PlaybackTier.DIRECT_PLAY,
+                hlsContainer = containerStep?.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
                 audio = index,
                 rememberAudio = index,
             )
@@ -466,18 +488,25 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     fun selectSubtitle(index: Int?) {
         if (index != null && _state.value.subtitleTracks.none { it.index == index }) return
+        if (index == _state.value.selectedSubtitle) return rememberTracks(subtitle = index ?: -1)
         if (controller.selectSubtitle(index)) {
+            cancelTrackChange()
             _state.update { it.copy(selectedSubtitle = index) }
             rememberTracks(subtitle = index ?: -1)
         } else {
             _state.update { it.copy(selectedSubtitle = index) }
             renegotiate(
-                tier = PlaybackTier.DIRECT_PLAY,
-                hlsContainer = DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
+                tier = containerStep?.tier ?: PlaybackTier.DIRECT_PLAY,
+                hlsContainer = containerStep?.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
                 subtitle = index ?: -1,
                 rememberSubtitle = index ?: -1,
             )
         }
+    }
+
+    /** A pick the current stream carries replaces one that's still waiting for the server. */
+    private fun cancelTrackChange() {
+        if (!fallbackInProgress) loadJob?.cancel()
     }
 
     /** Saves the user's track choice for the series, so its other episodes start the same way. */
@@ -499,7 +528,6 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         episodesPanel.close()
         val target = id.toUUID()
         if (target == item?.id) return
-        episodesPanel.forget() // Watched state changes as episodes play.
         play(queue.replaceWith(target), queue.startMs)
     }
 
@@ -539,7 +567,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     fun retry() {
         val (itemId, position) = queue.retryTarget(controller.plan?.itemId, controller.player.currentPosition)
         fallbackInProgress = false
-        play(itemId, position)
+        // The same audio and subtitles as before the error (an item that never loaded has none yet).
+        val tracks = _state.value.takeIf { controller.plan?.itemId == itemId && it.audioTracks.isNotEmpty() }
+        play(itemId, position, tracks?.selectedAudio, tracks?.let { it.selectedSubtitle ?: -1 })
     }
 
     /** False while a new item loads, or after it failed to: the loaded stream is someone else's then. */
@@ -581,7 +611,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                     ),
                 )
                 val (title, sub) = titles(item)
-                controller.load(plan, position, title, sub)
+                controller.load(plan, position, title, sub, playWhenReady = controller.wantsToPlay)
                 _state.update { it.copy(notice = notice ?: it.notice, error = null).withTracks(plan) }
                 if (rememberAudio != null || rememberSubtitle != null) {
                     rememberTracks(audio = rememberAudio, subtitle = rememberSubtitle)
@@ -590,13 +620,12 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                 throw e
             } catch (e: Exception) {
                 logError(PlaybackErrorRecord.LOAD_FAILED, e, current, ErrorOutcome.SHOWN)
-                _state.update {
-                    it.copy(
-                        selectedAudio = prevAudio,
-                        selectedSubtitle = prevSubtitle,
-                        error = playLoadError(e),
-                        segment = SegmentUi.None,
-                    )
+                _state.update { it.copy(selectedAudio = prevAudio, selectedSubtitle = prevSubtitle) }
+                if (controller.player.playerError == null) {
+                    // A track change that didn't go through: the stream it would have replaced still plays.
+                    _state.update { it.copy(notice = "Couldn't change the track") }
+                } else {
+                    _state.update { it.copy(error = playLoadError(e), segment = SegmentUi.None) }
                 }
             } finally {
                 fallbackInProgress = false
@@ -658,6 +687,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             return
         }
         fallbackInProgress = true
+        if (FallbackPolicy.isContainerError(error.errorCode)) containerStep = step
         logError(error.errorCodeName, error, plan, ErrorOutcome.RETRIED, step.tier, step.hlsContainer)
         val notice = if (step.tier == plan.tier && step.hlsContainer != plan.hlsContainer) {
             "Switched stream format"
@@ -668,6 +698,16 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     }
 
     override fun onEnded() {
+        // Ended before we know what's next (resumed right at the end, say): decide once we do.
+        val extras = extrasJob?.takeIf { it.isActive }
+        if (extras == null) return afterEnd()
+        viewModelScope.launch {
+            extras.join()
+            if (extrasJob === extras) afterEnd()
+        }
+    }
+
+    private fun afterEnd() {
         val command = segments?.onEnded()
         when {
             command != null -> run(command, auto = true)

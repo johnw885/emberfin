@@ -78,7 +78,7 @@ class DeviceProfileBuilder(
             ),
             containerProfiles = emptyList(),
             codecProfiles = caps.videoDecoders.filter { it.codec in videoCodecs }.map(::videoCodecProfile) +
-                listOf(videoAudioCodecProfile(effectiveChannels)),
+                videoAudioCodecProfile(effectiveChannels) + opticalPcmProfiles(),
             subtitleProfiles = subtitleProfiles(),
         )
     }
@@ -149,6 +149,18 @@ class DeviceProfileBuilder(
         container = null,
         subContainer = null,
     )
+
+    /**
+     * Optical: AAC and MP3 leave the TV as PCM, which is stereo there. Without this limit the server
+     * lets a 5.1 AAC track play directly and the surround is lost; with it, it sends AC-3 5.1
+     * (matches [AudioTrackPolicy.playbackMode]).
+     */
+    private fun opticalPcmProfiles(): List<CodecProfile> =
+        if (outputMode != AudioOutputMode.OPTICAL_AC3) emptyList()
+        else listOf(
+            videoAudioCodecProfile(AudioTrackPolicy.OPTICAL_PCM_CHANNELS)
+                .copy(codec = AudioTrackPolicy.OPTICAL_PCM_CODECS.joinToString(",")),
+        )
 
     /** Range types each codec may direct-play, as Jellyfin serial names. */
     fun rangeTypes(codec: String): List<VideoRangeType> = buildList {

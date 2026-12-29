@@ -111,7 +111,8 @@ abstract class EmberfinDatabase : RoomDatabase() {
 /** [RowCache] on Room: Home is drawn from here first on a warm start, then refreshed. */
 class RoomRowCache(private val dao: ScreenCacheDao) : RowCache {
     override suspend fun load(key: String): CachedScreen? = withContext(Dispatchers.IO) {
-        dao.get(key)?.let { runCatchingCancellable { RowCodec.decodeScreen(it.json) }.getOrNull() }
+        // The read too: a row too big for SQLite's cursor window throws, and a cache miss is all that is.
+        runCatchingCancellable { dao.get(key)?.let { RowCodec.decodeScreen(it.json) } }.getOrNull()
     }
 
     override suspend fun save(key: String, billboard: BaseItemDto?, rows: List<CachedRow>) = withContext(Dispatchers.IO) {

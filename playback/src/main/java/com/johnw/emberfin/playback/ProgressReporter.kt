@@ -56,12 +56,12 @@ class Latest<T : Any> {
 /**
  * Reports `Sessions/Playing`, `/Progress` and `/Stopped` for one stream, in order, and ends the
  * server's transcode when a transcoded stream stops. Failures are logged and swallowed: a
- * reporting hiccup must never stop playback. Calls return at once; the requests run in [scope],
- * which outlives the player so the final "stopped" still goes out.
+ * reporting hiccup must never stop playback. Calls return at once; the requests run on [queue],
+ * whose scope outlives the player so the final "stopped" still goes out. All streams share one
+ * queue: with one each, "stopped" for the old stream (slow, as the server ends its transcode) landed
+ * after "start" for the new one, and the server showed nothing playing until the next progress report.
  */
-class ProgressReporter(private val api: ApiClient, private val plan: StreamPlan, scope: CoroutineScope) {
-    private val queue = SerialQueue(scope)
-
+class ProgressReporter(private val api: ApiClient, private val plan: StreamPlan, private val queue: SerialQueue) {
     /** Set by [stop]: later progress reports are dropped. */
     @Volatile private var stopped = false
 
