@@ -131,6 +131,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private val appSettings = app.settings.snapshot(session.account.key)
     val settings: PlaybackSettings = appSettings.playback()
     val hasCustomSubtitles: Boolean = app.settings.hasCustomSubtitles(session.account.key)
+    /** [settings], plus the passthrough that turned out not to work here (see [PlaybackController.decodeFailedPassthrough]). */
+    private var audioSettings: PlaybackSettings = settings
     private var sessionCaps: DeviceCapabilities = refreshCapabilities(app)
     private val ffmpegAvailable: Boolean = settings.ffmpegAudioEnabled && isFfmpegLibraryAvailable()
     private var audioPolicy = AudioTrackPolicy.from(settings, sessionCaps, ffmpegAvailable = ffmpegAvailable)
@@ -174,6 +176,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     /** Set by the screen while the user scrubs, so skip buttons don't pop up over the seek bar. */
     @Volatile var userSeeking = false
 
+    /** Set by the screen while a dialog, menu or panel is open. */
+    var dialogOpen = false
+
     init {
         play(queue.current, queue.startMs, args.audioIndex, args.subtitleIndex)
         viewModelScope.launch {
@@ -189,6 +194,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private inner class RemoteHost : RemotePlayback.Host {
         override fun onInput() = stillWatching.onInput()
         override val askingStillWatching: Boolean get() = _state.value.stillWatching != null
+        override val skipBlocked: Boolean get() = dialogOpen || _state.value.loading
         override fun stop() = _state.update { it.copy(finished = true) }
         override fun continueWatching() = this@PlayerViewModel.continueWatching()
         override fun advance() = this@PlayerViewModel.advance()
@@ -209,13 +215,13 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     private fun newNegotiator(caps: DeviceCapabilities, policy: AudioTrackPolicy): PlaybackNegotiator =
         PlaybackNegotiator(policy) { hlsContainer ->
-            DeviceProfileBuilder.from(caps, settings, ffmpegAvailable).build(settings.maxStreamingBitrate, hlsContainer)
+            DeviceProfileBuilder.from(caps, audioSettings, ffmpegAvailable).build(settings.maxStreamingBitrate, hlsContainer)
         }
 
     private fun refreshSessionPolicy() {
         val caps = refreshCapabilities(app)
         sessionCaps = caps
-        audioPolicy = AudioTrackPolicy.from(settings, caps, ffmpegAvailable = ffmpegAvailable)
+        audioPolicy = AudioTrackPolicy.from(audioSettings, caps, ffmpegAvailable = ffmpegAvailable)
         negotiator = newNegotiator(caps, audioPolicy)
     }
 
@@ -489,6 +495,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     /** Media keys and HDMI-CEC (see [RemotePlayback.onSessionPlayPause] and B14). */
     override fun onSessionPlayPause(play: Boolean): Boolean = remotePlayback.onSessionPlayPause(play)
 
+    override fun onSessionSkip(forward: Boolean) = remotePlayback.onSessionSkip(forward)
+
     override fun onSessionStop() {
         onUserInput()
         _state.update { it.copy(finished = true) }
@@ -595,6 +603,16 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             controller.treatErrorAsEnd()
             onEnded()
             return
+        }
+        // The TV refused a codec that manual mode forced through: same stream, decoded instead.
+        if (!fallbackInProgress) {
+            controller.decodeFailedPassthrough(error)?.let { decoding ->
+                audioSettings = decoding
+                refreshSessionPolicy()
+                fallbackInProgress = true
+                renegotiate(notice = "Passthrough didn't work, so this audio is decoded instead")
+                return
+            }
         }
         val currentContainer = plan.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER
         val step = FallbackPolicy.onError(error.errorCode, plan.tier, currentContainer)
