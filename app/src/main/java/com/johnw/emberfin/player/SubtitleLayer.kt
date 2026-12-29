@@ -229,22 +229,22 @@ fun SubtitleLayer(
         )
 
         if (topCues.isNotEmpty()) {
-            val topInset = frameY + frameH * 0.06f
+            val topInset = frameY + frameH * PlayerDimens.SUBTITLE_INSET
             Column(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = with(density) { topInset.toDp() }, start = 96.dp, end = 96.dp),
+                    .padding(top = with(density) { topInset.toDp() }, start = PlayerDimens.SubtitleSide, end = PlayerDimens.SubtitleSide),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 CueColumnItems(topCues, style.backgroundColor, textStyle)
             }
         }
         if (bottomCues.isNotEmpty()) {
-            val bottomInset = (screenH - (frameY + frameH)) + frameH * 0.06f + if (liftForOverlay) screenH * 0.18f else 0f
+            val bottomInset = (screenH - (frameY + frameH)) + frameH * PlayerDimens.SUBTITLE_INSET + if (liftForOverlay) screenH * PlayerDimens.SUBTITLE_LIFT else 0f
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = with(density) { bottomInset.toDp() }, start = 96.dp, end = 96.dp),
+                    .padding(bottom = with(density) { bottomInset.toDp() }, start = PlayerDimens.SubtitleSide, end = PlayerDimens.SubtitleSide),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 CueColumnItems(bottomCues, style.backgroundColor, textStyle)

@@ -5,19 +5,18 @@ import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -64,7 +63,7 @@ internal fun computeTrickplayCrop(imgWidth: Int, imgHeight: Int, frame: Trickpla
  * trickplay endpoint needs) and draws just that thumbnail.
  */
 @Composable
-fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, authorizationHeader: String, sheets: TrickplaySheets, width: Dp = 320.dp) {
+fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, authorizationHeader: String, sheets: TrickplaySheets, width: Dp = PlayerDimens.ThumbWidth) {
     val context = LocalContext.current
     val frame = trickplay.frameAt(positionMs)
     val key = TrickplaySheetKey(trickplay.itemId, trickplay.mediaSourceId, frame.sheetIndex)
@@ -91,7 +90,8 @@ fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, autho
     Canvas(
         Modifier
             .size(width, height)
-            .border(2.dp, Color.White, RoundedCornerShape(4.dp)),
+            .clip(PlayerButtonShape)
+            .border(PlayerDimens.ThumbBorder, Color.White, PlayerButtonShape),
     ) {
         val img = image ?: return@Canvas
         val (srcOffset, srcSize) = computeTrickplayCrop(img.width, img.height, frame) ?: return@Canvas

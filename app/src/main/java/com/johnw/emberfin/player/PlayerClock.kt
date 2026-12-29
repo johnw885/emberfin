@@ -6,18 +6,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.johnw.emberfin.ui.Clock
-import com.johnw.emberfin.ui.EmberfinType
 
 /** The time of day, top-right over the overlay's top scrim. Shown only while the overlay is. */
 @Composable
 fun BoxScope.PlayerClock() {
     Clock(
-        style = EmberfinType.meta.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
+        style = PlayerType.clock,
         color = Color.White,
-        modifier = Modifier.align(Alignment.TopEnd).padding(top = 36.dp, end = 56.dp),
+        modifier = Modifier.align(Alignment.TopEnd).padding(top = PlayerDimens.ClockTop, end = PlayerDimens.MarginHorizontal),
     )
 }

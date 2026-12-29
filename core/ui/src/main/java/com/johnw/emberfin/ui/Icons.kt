@@ -101,4 +101,40 @@ object EmberfinIcons {
     val Episodes = icon("episodes") {
         stroke(2f) { moveTo(3.5f, 6f); lineTo(20.5f, 6f); moveTo(3.5f, 12f); lineTo(20.5f, 12f); moveTo(3.5f, 18f); lineTo(14f, 18f) }
     }
+
+    /** A rounded bar from ([x], [top]) to ([x], [bottom]), used by [Pause] and [Next]. */
+    private fun ImageVector.Builder.bar(x: Float, top: Float, bottom: Float, width: Float) =
+        stroke(width) { moveTo(x, top); lineTo(x, bottom) }
+
+    val Pause = icon("pause") { bar(8f, 6.5f, 17.5f, width = 4f); bar(16f, 6.5f, 17.5f, width = 4f) }
+
+    /** Skip to what comes next: a play triangle against a bar. */
+    val Next = icon("next") {
+        fill { moveTo(5f, 5f); lineTo(15.5f, 12f); lineTo(5f, 19f); close() }
+        bar(18.5f, 6f, 18f, width = 2.4f)
+    }
+
+    /** A screen with two lines of text at the bottom. */
+    val Subtitles = icon("subtitles") {
+        stroke(2f) { moveTo(3f, 5f); lineTo(21f, 5f); lineTo(21f, 19f); lineTo(3f, 19f); close() }
+        stroke(2f) { moveTo(6.8f, 11.5f); lineTo(10f, 11.5f); moveTo(13.5f, 11.5f); lineTo(17.2f, 11.5f) }
+        stroke(2f) { moveTo(6.8f, 15.2f); lineTo(13f, 15.2f); moveTo(16.5f, 15.2f); lineTo(17.2f, 15.2f) }
+    }
+
+    /** A timeline cut into parts, with a marker over one of the cuts. */
+    val Chapters = icon("chapters") {
+        stroke(2.6f) { moveTo(3f, 17.5f); lineTo(5.5f, 17.5f); moveTo(10.5f, 17.5f); lineTo(13.5f, 17.5f); moveTo(18.5f, 17.5f); lineTo(21f, 17.5f) }
+        fill { moveTo(4f, 4f); lineTo(12f, 4f); lineTo(12f, 9f); lineTo(8f, 13.5f); lineTo(4f, 9f); close() }
+    }
+
+    /** Two paths that swap places. */
+    val Shuffle = icon("shuffle") {
+        stroke(2.2f) {
+            moveTo(3f, 7f); lineTo(6f, 7f); curveTo(11f, 7f, 12f, 17f, 17f, 17f); lineTo(20f, 17f)
+            moveTo(3f, 17f); lineTo(6f, 17f); curveTo(7.8f, 17f, 9f, 15.8f, 10f, 14.2f)
+            moveTo(13f, 9.8f); curveTo(14f, 8.2f, 15.2f, 7f, 17f, 7f); lineTo(20f, 7f)
+            moveTo(17.8f, 4.2f); lineTo(20.8f, 7f); lineTo(17.8f, 9.8f)
+            moveTo(17.8f, 14.2f); lineTo(20.8f, 17f); lineTo(17.8f, 19.8f)
+        }
+    }
 }
