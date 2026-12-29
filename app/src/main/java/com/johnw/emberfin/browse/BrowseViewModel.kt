@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.data.ActiveSession
+import com.johnw.emberfin.data.CollectionGrouping
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.data.isUnreachable
@@ -11,7 +12,23 @@ import com.johnw.emberfin.data.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
+
+/**
+ * A row as the server sent it, and when a collection replaces its members in it: from
+ * [groupMinMembers] members up, or never when null.
+ */
+data class RawRow(val row: RowUi, val groupMinMembers: Int?)
+
+/** The rows with collections shown as one tile. Pure, so it's unit-tested. */
+internal fun collapseRows(rawRows: List<RawRow>, membership: Map<UUID, BaseItemDto>): List<RowUi> =
+    rawRows.map { raw ->
+        val min = raw.groupMinMembers
+        if (min == null) raw.row
+        else raw.row.copy(items = CollectionGrouping.collapse(raw.row.items, membership, min))
+    }
 
 /**
  * What every browse screen shares: the hero's full-item lookups (for badges), My List toggling,
@@ -41,6 +58,40 @@ abstract class BrowseViewModel(
             listOverrides.clear()
         }.also { refreshJob = it }
     }
+
+    /** Which collection each title is in, as last loaded (empty until then). */
+    private var membership: Map<UUID, BaseItemDto> = emptyMap()
+    private var membershipJob: Job? = null
+    /** The rows on screen before grouping, to group them again when [membership] arrives. */
+    private var rawRows: List<RawRow> = emptyList()
+
+    /** [raw] grouped with what's known now; [onRegrouped] gets them again if collection data arrives later. */
+    protected fun groupRows(raw: List<RawRow>): List<RowUi> {
+        rawRows = raw
+        return collapseRows(raw, membership)
+    }
+
+    /**
+     * Kicks off collection-membership loading in [viewModelScope] and waits briefly ([MEMBERSHIP_WAIT_MS]).
+     * When cached in [LibraryRepository], it returns immediately; on a cold 200-collection load,
+     * the screen renders right away and re-collapses in place once membership arrives.
+     */
+    protected suspend fun ensureMembership() {
+        val job = membershipJob?.takeIf { it.isActive } ?: viewModelScope.launch {
+            // A failure (offline included) keeps the last known collections; the rows report the error.
+            val loaded = runCatchingCancellable { library.collectionMembership(session) }.getOrNull() ?: return@launch
+            if (loaded != membership) {
+                membership = loaded
+                if (rawRows.isNotEmpty() && loaded.isNotEmpty()) onRegrouped(collapseRows(rawRows, loaded))
+            }
+        }.also { membershipJob = it }
+        if (membership.isEmpty()) {
+            withTimeoutOrNull(MEMBERSHIP_WAIT_MS) { job.join() }
+        }
+    }
+
+    /** Collection data arrived after the rows were shown: show and cache [rows] instead. */
+    protected open suspend fun onRegrouped(rows: List<RowUi>) {}
 
     /** Full items (media streams for badges), fetched once per item the hero shows. */
     private val detailCache = mutableStateMapOf<String, BaseItemDto>()
@@ -142,5 +193,6 @@ abstract class BrowseViewModel(
     private companion object {
         /** Full items kept for the hero's badges (a few rows' worth of focus moves). */
         const val DETAIL_CACHE_SIZE = 60
+        const val MEMBERSHIP_WAIT_MS = 150L
     }
 }

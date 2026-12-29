@@ -1,6 +1,7 @@
 package com.johnw.emberfin.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -29,7 +31,7 @@ import com.johnw.emberfin.ui.EmberfinIcons
 import com.johnw.emberfin.ui.Wordmark
 
 /** The top-level tabs. Search and Settings open their own screens. */
-enum class Tab(val label: String) { Home("Home"), Shows("Shows"), Movies("Movies"), MyList("My List"), HomeVideos("Home Videos"), MusicVideos("Music Videos") }
+enum class Tab(val label: String) { Home("Home"), Shows("Shows"), Movies("Movies"), MyList("My List"), HomeVideos("Home Videos"), MusicVideos("Music Videos"), Folders("Folders") }
 
 /**
  * Netflix-style top bar: wordmark, tabs, then search, profile avatar and settings on the right.
@@ -63,14 +65,16 @@ fun TopNav(
             Spacer(Modifier.width(8.dp))
             Badge("KIDS", highlight = true)
         }
-        Spacer(Modifier.width(22.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Every tab at once is wider than the screen: then the tabs scroll and the right side stays put.
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 22.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
             tabs.forEach { tab ->
                 val m = if (tab == current && currentTabRequester != null) Modifier.focusRequester(currentTabRequester) else Modifier
                 NavItem(tab.label, selected = tab == current, onClick = { onTab(tab) }, modifier = m)
             }
         }
-        Spacer(Modifier.weight(1f))
         NavItem(null, selected = false, onClick = onSearch, icon = EmberfinIcons.Search)
         Spacer(Modifier.width(4.dp))
         ProfileButton(profileName, profileArt, onProfile)

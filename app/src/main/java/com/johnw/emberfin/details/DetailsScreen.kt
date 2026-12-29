@@ -305,7 +305,7 @@ private fun Header(
                 text = if (resume) "Resume" else "Play", icon = EmberfinIcons.Play, primary = true,
                 onClick = {
                     target?.let {
-                        if (isContainerKind(it.type)) nav.details(it.id.toString())
+                        if (isContainerKind(it.type)) com.johnw.emberfin.shell.openItem(nav, it)
                         else playItem(it.id.toString(), PlayerArgs.RESUME, state.playQueue)
                     }
                 },

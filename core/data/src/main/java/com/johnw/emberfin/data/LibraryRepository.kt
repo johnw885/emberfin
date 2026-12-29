@@ -58,6 +58,28 @@ data class LibraryQuery(
 
 data class Page(val items: List<BaseItemDto>, val total: Int)
 
+/**
+ * A whole paged list: asks [fetch] (start, limit) for page after page until the server's total is
+ * reached. [onPage] gets everything loaded so far after each page. An item that moved between two
+ * pages while they loaded appears once.
+ */
+suspend fun loadAllPages(
+    pageSize: Int = LibraryRepository.LIST_PAGE,
+    onPage: (List<BaseItemDto>) -> Unit = {},
+    fetch: suspend (start: Int, limit: Int) -> Page,
+): List<BaseItemDto> {
+    val all = LinkedHashMap<UUID, BaseItemDto>()
+    var start = 0
+    while (true) {
+        val page = fetch(start, pageSize)
+        page.items.forEach { all.putIfAbsent(it.id, it) }
+        start += page.items.size
+        onPage(all.values.toList())
+        // An empty page too: the list may have shrunk since the total was counted.
+        if (page.items.isEmpty() || start >= page.total) return all.values.toList()
+    }
+}
+
 /** Every library read the browse screens make. All calls run on IO. A Koin singleton. */
 class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
     /**
@@ -107,21 +129,31 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         ).content.items
     }
 
-    /** Recently added in one library. Episodes are grouped into their series, like Jellyfin web. */
-    suspend fun latest(s: ActiveSession, parentId: UUID, limit: Int = 24): List<BaseItemDto> = io {
+    /**
+     * Recently added in one library. Episodes are grouped into their series, like Jellyfin web.
+     * [kinds] limits a mixed library to one type (null = everything in it).
+     */
+    suspend fun latest(s: ActiveSession, parentId: UUID, limit: Int = 24, kinds: List<BaseItemKind>? = null): List<BaseItemDto> = io {
         s.api.libraryApi.getLatestMedia(
             GetLatestMediaRequest(
-                userId = s.userId, parentId = parentId, limit = limit, fields = listFields, enableUserData = true,
+                userId = s.userId, parentId = parentId, includeItemTypes = kinds, limit = limit, fields = listFields, enableUserData = true,
                 enableImageTypes = imageTypes, imageTypeLimit = 1, groupItems = true,
             ),
         ).content
     }
 
-    /** "My List" = the user's favourites (movies, series, episodes). */
+    /** "My List" = the user's favourites (movies, series, episodes, videos), newest first. */
     suspend fun favorites(s: ActiveSession, limit: Int = 40): List<BaseItemDto> = items(
-        s, kinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.EPISODE, BaseItemKind.VIDEO),
+        s, kinds = FavoriteKinds,
         filters = listOf(ItemFilter.IS_FAVORITE), sortBy = listOf(ItemSortBy.DATE_CREATED), order = SortOrder.DESCENDING, limit = limit,
     ).items
+
+    /** One page of My List. The name breaks ties, so pages don't overlap. */
+    suspend fun favoritesPage(s: ActiveSession, start: Int, limit: Int): Page = items(
+        s, kinds = FavoriteKinds,
+        filters = listOf(ItemFilter.IS_FAVORITE), sortBy = listOf(ItemSortBy.DATE_CREATED, ItemSortBy.SORT_NAME),
+        order = SortOrder.DESCENDING, start = start, limit = limit, total = true,
+    )
 
     /** Genres that have items of [kinds], most populated first. */
     suspend fun genres(s: ActiveSession, kinds: List<BaseItemKind>, parentId: UUID? = null): List<BaseItemDto> = io {
@@ -194,6 +226,21 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         )
         return r
     }
+
+    /** One page of what's directly inside a folder: folders first, then by name. */
+    suspend fun folderPage(s: ActiveSession, folderId: UUID, start: Int, limit: Int): Page = io {
+        val r = s.api.libraryApi.getItems(folderRequest(s.userId, folderId, start, limit)).content
+        Page(r.items, r.totalRecordCount)
+    }
+
+    internal fun folderRequest(userId: UUID, folderId: UUID, start: Int, limit: Int) = GetItemsRequest(
+        userId = userId, parentId = folderId, recursive = false, excludeItemTypes = NotInFolders,
+        // The files as they are on disk, not grouped into collections.
+        collapseBoxSetItems = false,
+        sortBy = FolderSort, sortOrder = sortOrders(FolderSort, SortOrder.ASCENDING),
+        startIndex = start, limit = limit, fields = listFields, enableUserData = true,
+        enableImageTypes = imageTypes, imageTypeLimit = 1, enableTotalRecordCount = true,
+    )
 
     suspend fun seasons(s: ActiveSession, seriesId: UUID): List<BaseItemDto> = io {
         s.api.showApi.getSeasons(seriesId = seriesId, userId = s.userId, enableUserData = true, enableImageTypes = imageTypes, imageTypeLimit = 1)
@@ -515,12 +562,28 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         val MovieKinds = listOf(BaseItemKind.MOVIE)
         val ShowKinds = listOf(BaseItemKind.SERIES)
         val HomeVideoKinds = listOf(BaseItemKind.VIDEO, BaseItemKind.MOVIE)
-        val SearchKinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.EPISODE, BaseItemKind.VIDEO)
+        val SearchKinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.EPISODE, BaseItemKind.VIDEO, BaseItemKind.MUSIC_VIDEO)
+        val FavoriteKinds = SearchKinds
+        /** Page size for lists that load whole (see [loadAllPages]). */
+        const val LIST_PAGE = 200
+        /** Folders first (Jellyfin sorts them before files in ascending order), then by name. */
+        internal val FolderSort = listOf(ItemSortBy.IS_FOLDER, ItemSortBy.SORT_NAME)
+        /** What the app can't open, so folders don't list it. */
+        internal val NotInFolders = listOf(
+            BaseItemKind.AUDIO, BaseItemKind.AUDIO_BOOK, BaseItemKind.MUSIC_ALBUM, BaseItemKind.MUSIC_ARTIST,
+            BaseItemKind.BOOK, BaseItemKind.PHOTO,
+        )
+        private val NotInFolderLibraries = setOf(CollectionType.MUSIC, CollectionType.BOOKS, CollectionType.PHOTOS)
 
         fun isMovies(view: BaseItemDto) = view.collectionType == CollectionType.MOVIES
         fun isShows(view: BaseItemDto) = view.collectionType == CollectionType.TVSHOWS
         fun isHomeVideos(view: BaseItemDto) = view.collectionType == CollectionType.HOMEVIDEOS
         fun isMusicVideos(view: BaseItemDto) = view.collectionType == CollectionType.MUSICVIDEOS
+        /** The server's Folders view: only there when its "folder view" display setting is on. */
+        fun isFolders(view: BaseItemDto) = view.collectionType == CollectionType.FOLDERS
+        /** Whether a folder lists [item]: music, book and photo libraries would open empty. */
+        fun showsInFolder(item: BaseItemDto) = item.collectionType !in NotInFolderLibraries
+        /** A library with no content type set: it may hold movies and shows. The Folders view isn't one. */
         fun isMixed(view: BaseItemDto) =
             view.collectionType == null || view.collectionType == CollectionType.UNKNOWN
 

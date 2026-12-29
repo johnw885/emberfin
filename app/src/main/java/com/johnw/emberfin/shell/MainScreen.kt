@@ -73,29 +73,30 @@ import org.jellyfin.sdk.model.api.CollectionType
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
-/** View classification helpers (compatible with Worker 1's LibraryRepository extensions). */
+/** Which tabs the libraries call for. */
 internal object LibraryViews {
-    fun isMixed(view: BaseItemDto): Boolean =
-        view.collectionType == null || view.collectionType == CollectionType.UNKNOWN || view.collectionType == CollectionType.FOLDERS
-
     fun isMusicVideos(view: BaseItemDto): Boolean = view.collectionType == CollectionType.MUSICVIDEOS
 
     fun tabsFor(views: List<BaseItemDto>): List<Tab> = buildList {
         add(Tab.Home)
-        if (views.any { LibraryRepository.isShows(it) || isMixed(it) }) add(Tab.Shows)
-        if (views.any { LibraryRepository.isMovies(it) || isMixed(it) }) add(Tab.Movies)
+        if (views.any { LibraryRepository.isShows(it) || LibraryRepository.isMixed(it) }) add(Tab.Shows)
+        if (views.any { LibraryRepository.isMovies(it) || LibraryRepository.isMixed(it) }) add(Tab.Movies)
         add(Tab.MyList)
         if (views.any(LibraryRepository::isHomeVideos)) add(Tab.HomeVideos)
         if (views.any(::isMusicVideos)) add(Tab.MusicVideos)
+        if (views.any(LibraryRepository::isFolders)) add(Tab.Folders)
     }
+
+    /** Kids profiles don't get these tabs. */
+    fun forKids(tabs: List<Tab>): List<Tab> = tabs - Tab.HomeVideos - Tab.MusicVideos - Tab.Folders
 }
 
 /** Which tabs exist depends on the libraries the profile can see. */
 class MainViewModel(private val library: LibraryRepository, val session: ActiveSession, sessions: SessionManager) : ViewModel() {
     private val _tabs = MutableStateFlow(listOf(Tab.Home, Tab.Shows, Tab.Movies, Tab.MyList))
-    /** Kids profiles get a simpler shell: no Home Videos / Music Videos tabs and no Settings. */
+    /** Kids profiles get a simpler shell: no Home Videos / Music Videos / Folders tabs and no Settings. */
     val kids: StateFlow<Boolean> = sessions.lock(session.account).map { it.kids }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
-    val tabs: StateFlow<List<Tab>> = combine(_tabs, kids) { t, k -> if (k) t - Tab.HomeVideos - Tab.MusicVideos else t }
+    val tabs: StateFlow<List<Tab>> = combine(_tabs, kids) { t, k -> if (k) LibraryViews.forKids(t) else t }
         .stateIn(viewModelScope, SharingStarted.Eagerly, _tabs.value)
 
     val profileName: String = session.account.userName.ifBlank { "Profile" }
@@ -172,8 +173,7 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     val actions = remember(nav) {
         BrowseActions(
             open = { item -> openItem(nav, item) },
-            // A series, season, collection or playlist has nothing to play directly: its page picks what to play.
-            play = { item -> if (isContainerKind(item.type)) nav.details(item.id.toString()) else nav.play(item.id.toString()) },
+            play = { item -> playItem(nav, item) },
             toggleList = {},
         )
     }
@@ -212,10 +212,11 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
                     ReloadOn(reload.intValue, lib::refresh)
                     LibraryTabScreen(lib, libActions)
                 }
-                Tab.MyList, Tab.HomeVideos, Tab.MusicVideos -> {
+                Tab.MyList, Tab.HomeVideos, Tab.MusicVideos, Tab.Folders -> {
                     val kind = when (current) {
                         Tab.MyList -> GridKind.MyList
                         Tab.HomeVideos -> GridKind.HomeVideos
+                        Tab.Folders -> GridKind.Folders
                         else -> GridKind.MusicVideos
                     }
                     val grid: GridViewModel = koinViewModel(key = kind.name) { parametersOf(kind) }
@@ -253,13 +254,30 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     }
 }
 
-/** Things with nothing to play directly: their page picks what to play. */
+/** Things that only hold other things: they open as a folder and never reach the player. */
+private val FolderKinds = setOf(
+    org.jellyfin.sdk.model.api.BaseItemKind.FOLDER,
+    org.jellyfin.sdk.model.api.BaseItemKind.COLLECTION_FOLDER,
+    org.jellyfin.sdk.model.api.BaseItemKind.USER_VIEW,
+    org.jellyfin.sdk.model.api.BaseItemKind.PHOTO_ALBUM,
+    org.jellyfin.sdk.model.api.BaseItemKind.AGGREGATE_FOLDER,
+    org.jellyfin.sdk.model.api.BaseItemKind.BASE_PLUGIN_FOLDER,
+    org.jellyfin.sdk.model.api.BaseItemKind.CHANNEL,
+    org.jellyfin.sdk.model.api.BaseItemKind.CHANNEL_FOLDER_ITEM,
+    org.jellyfin.sdk.model.api.BaseItemKind.MANUAL_PLAYLISTS_FOLDER,
+    org.jellyfin.sdk.model.api.BaseItemKind.PLAYLISTS_FOLDER,
+    org.jellyfin.sdk.model.api.BaseItemKind.USER_ROOT_FOLDER,
+)
+
+internal fun isFolderKind(kind: org.jellyfin.sdk.model.api.BaseItemKind): Boolean = kind in FolderKinds
+
+/** Things with nothing to play directly: their page (or folder) picks what to play. */
 private val ContainerKinds = setOf(
     org.jellyfin.sdk.model.api.BaseItemKind.SERIES,
     org.jellyfin.sdk.model.api.BaseItemKind.SEASON,
     org.jellyfin.sdk.model.api.BaseItemKind.BOX_SET,
     org.jellyfin.sdk.model.api.BaseItemKind.PLAYLIST,
-)
+) + FolderKinds
 
 internal fun isContainerKind(kind: org.jellyfin.sdk.model.api.BaseItemKind): Boolean = kind in ContainerKinds
 
@@ -274,9 +292,32 @@ internal fun opensDetails(kind: org.jellyfin.sdk.model.api.BaseItemKind): Boolea
     else -> false
 }
 
-/** Movies, series, seasons, episodes and collections open Details; home videos play straight away. */
-fun openItem(nav: AppNavigator, item: BaseItemDto) {
-    if (opensDetails(item.type)) nav.details(item.id.toString()) else nav.play(item.id.toString())
+internal enum class OpenTarget { Details, Folder, Player }
+
+/** Where clicking an item goes. Pure, so it's unit-tested. */
+internal fun openTarget(item: BaseItemDto): OpenTarget = when {
+    opensDetails(item.type) -> OpenTarget.Details
+    // Also any other kind the server calls a folder.
+    isFolderKind(item.type) || item.isFolder == true -> OpenTarget.Folder
+    else -> OpenTarget.Player
+}
+
+/** Where playing an item goes: containers have nothing to play directly, so they open instead. */
+internal fun playTarget(item: BaseItemDto): OpenTarget =
+    openTarget(item).takeIf { it == OpenTarget.Folder || isContainerKind(item.type) } ?: OpenTarget.Player
+
+/** Movies, series, seasons, episodes and collections open Details, folders open; home videos play straight away. */
+fun openItem(nav: AppNavigator, item: BaseItemDto) = go(nav, item, openTarget(item))
+
+private fun playItem(nav: AppNavigator, item: BaseItemDto) = go(nav, item, playTarget(item))
+
+private fun go(nav: AppNavigator, item: BaseItemDto, target: OpenTarget) {
+    val id = item.id.toString()
+    when (target) {
+        OpenTarget.Details -> nav.details(id)
+        OpenTarget.Folder -> nav.folder(id, item.name.orEmpty())
+        OpenTarget.Player -> nav.play(id)
+    }
 }
 
 private fun BrowseActions.withList(toggle: (BaseItemDto) -> Unit) = BrowseActions(open, play, toggle)

@@ -33,6 +33,7 @@ class AppSettingsTest {
             subtitleScale = 1.25f,
             subtitleBackground = false,
             billboardTrailers = false,
+            seasonalRows = false,
         )
         val p = mutablePreferencesOf()
         AppSettings.write(p, s)
@@ -173,6 +174,17 @@ class AppSettingsTest {
         assertTrue(p.asMap().keys.none { it.name == "p/srv/alice/billboard_trailers" })
     }
 
+    @Test fun `seasonal rows are on by default and turned off per profile`() {
+        val p = mutablePreferencesOf()
+        assertTrue(AppSettings.read(p, "srv/alice").seasonalRows)
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").copy(seasonalRows = false), "srv/alice")
+        assertFalse(AppSettings.read(p, "srv/alice").seasonalRows)
+        assertTrue(AppSettings.read(p, "srv/bob").seasonalRows)
+        assertTrue(AppSettings.Keys.SEASONAL_ROWS in AppSettings.Keys.PROFILE)
+        AppSettings.clearProfile(p, "srv/alice")
+        assertTrue(AppSettings.read(p, "srv/alice").seasonalRows)
+    }
+
     @Test fun `segment actions are per profile`() {
         val p = mutablePreferencesOf()
         val a = AppSettings.read(p, "srv/alice")
@@ -188,6 +200,7 @@ class AppSettingsTest {
         assertEquals("p/k/subtitle_background", AppSettings.Keys.scopedBoolean(AppSettings.Keys.SUBTITLE_BACKGROUND, "k").name)
         assertEquals("p/k/billboard_trailers", AppSettings.Keys.scopedBoolean(AppSettings.Keys.BILLBOARD_TRAILERS, "k").name)
         assertEquals("p/k/theme_music", AppSettings.Keys.scopedBoolean(AppSettings.Keys.THEME_MUSIC, "k").name)
+        assertEquals("p/k/seasonal_rows", AppSettings.Keys.scopedBoolean(AppSettings.Keys.SEASONAL_ROWS, "k").name)
         AppSettings.SEGMENT_TYPES.forEach { type ->
             val key = AppSettings.Keys.segment(type)
             assertEquals("p/k/${key.name}", AppSettings.Keys.scopedString(key, "k").name)

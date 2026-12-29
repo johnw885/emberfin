@@ -1,6 +1,7 @@
 package com.johnw.emberfin
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -20,8 +21,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.isDialog
@@ -35,12 +38,18 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.johnw.emberfin.library.GridContent
+import com.johnw.emberfin.library.GridKind
+import com.johnw.emberfin.library.SimpleGridState
 import com.johnw.emberfin.profiles.PinPad
 import com.johnw.emberfin.profiles.TvTextField
 import com.johnw.emberfin.shell.Tab
 import com.johnw.emberfin.shell.TopNav
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
+import org.jellyfin.sdk.model.UUID
+import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
 import com.johnw.emberfin.ui.EmberfinTheme
 import com.johnw.emberfin.ui.PosterTile
 import org.junit.Assert.assertEquals
@@ -87,6 +96,45 @@ class DpadTest {
         node("Shows").assertIsFocused()
         press(Key.DirectionCenter)
         assertEquals(listOf(Tab.Shows), opened)
+    }
+
+    /** The Folders tab at the end of a full nav bar (wider than the screen), and its grid of folders. */
+    @Test fun foldersTabIsReachableAndOpensAFolder() {
+        val opened = mutableListOf<String>()
+        fun item(n: Long, name: String, kind: BaseItemKind) = BaseItemDto(id = UUID(0, n), type = kind, name = name)
+        val items = listOf(item(1, "Films", BaseItemKind.FOLDER), item(2, "Trips", BaseItemKind.FOLDER), item(3, "Clip", BaseItemKind.VIDEO))
+        val nav = FocusRequester()
+        show {
+            var tab by remember { mutableStateOf(Tab.MusicVideos) }
+            Box {
+                if (tab == Tab.Folders) {
+                    var last by remember { mutableStateOf(0) }
+                    GridContent(
+                        kind = GridKind.Folders, title = "Folders", state = SimpleGridState(items, loading = false),
+                        lastFocused = last, onFocused = { last = it }, art = { _, _ -> null }, inMyList = { false },
+                        onOpen = { opened += it.name.orEmpty() }, onPlay = { opened += "played ${it.name}" },
+                    )
+                }
+                TopNav(
+                    current = tab, tabs = Tab.entries, profileName = "Test", profileArt = null,
+                    onTab = { tab = it }, onSearch = {}, onProfile = {}, onSettings = {}, currentTabRequester = nav,
+                )
+            }
+        }
+        rule.runOnIdle { nav.requestFocus() }
+        node("Music Videos").assertIsFocused()
+        press(Key.DirectionRight)
+        val clickable = hasClickAction()
+        rule.onNode(hasText("Folders") and clickable).assertIsFocused().assertIsDisplayed()
+        press(Key.DirectionCenter)
+        // The grid takes focus on its first folder.
+        rule.onNode(isFocused() and hasText("Films")).assertExists()
+        press(Key.DirectionRight)
+        rule.onNode(isFocused() and hasText("Trips")).assertExists()
+        press(Key.DirectionCenter)
+        assertEquals(listOf("Trips"), opened)
+        press(Key.DirectionUp)
+        rule.onNode(isFocused() and hasText("Folders")).assertExists()
     }
 
     @Test fun tileRowMovesRightAndLeft() {

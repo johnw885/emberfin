@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.browse.Billboard
 import com.johnw.emberfin.browse.BrowseViewModel
 import com.johnw.emberfin.browse.RowStyle
+import com.johnw.emberfin.browse.RawRow
 import com.johnw.emberfin.browse.RowUi
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.CachedRow
@@ -11,18 +12,20 @@ import com.johnw.emberfin.data.CachedScreen
 import com.johnw.emberfin.data.DailyPicks
 import com.johnw.emberfin.data.Season
 import com.johnw.emberfin.data.Seasons
-import com.johnw.emberfin.data.CollectionGrouping
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.Recommendations
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.data.ScreenCacheKeys
 import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.watchnext.WatchNext
+import com.johnw.emberfin.settings.SettingsStore
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.isUnreachable
 import com.johnw.emberfin.shell.LibraryViews
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -31,8 +34,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import java.time.LocalDate
@@ -56,18 +57,13 @@ class HomeViewModel(
     private val sessions: SessionManager,
     versions: UserDataVersion,
     private val watchNext: WatchNext,
+    private val settings: SettingsStore,
 ) : BrowseViewModel(library, session, versions) {
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
     /** Kids mode (read on every refresh, so turning it on or off in Settings applies on return). */
     private var kids = false
     private val cacheKey get() = ScreenCacheKeys.home(session.account.key, kids)
-
-    @Volatile private var cachedMembership: Map<UUID, BaseItemDto> = emptyMap()
-    private var membershipJob: Job? = null
-    private var lastRawRows: List<RawRow> = emptyList()
-
-    private data class RawRow(val row: RowUi, val groupMinMembers: Int?)
 
     init {
         viewModelScope.launch {
@@ -84,6 +80,10 @@ class HomeViewModel(
             }
             refresh()
         }
+        // Coming back from Settings doesn't reload Home by itself.
+        viewModelScope.launch {
+            settings.settings(session.account.key).map { it.seasonalRows }.distinctUntilChanged().drop(1).collect { refresh() }
+        }
     }
 
     fun refresh() = launchRefresh {
@@ -91,13 +91,11 @@ class HomeViewModel(
         val wasKids = kids
         kids = sessions.lock(session.account).first().kids
         if (kids != wasKids) {
-            lastRawRows = emptyList()
+            groupRows(emptyList())
             _state.value = HomeState()
         }
         val (featured, rawRows) = if (kids) loadKids() else load()
-        lastRawRows = rawRows
-        val membership = cachedMembership
-        val rows = collapseRows(rawRows, membership)
+        val rows = groupRows(rawRows)
         // Google TV's "Continue watching" row follows Home's (kids Home has no Next Up row).
         watchNext.publish(session, rows.firstOrNull { it.key == KEY_RESUME }?.items.orEmpty(), rows.firstOrNull { it.key == KEY_NEXT_UP }?.items.orEmpty())
         val pick = Billboard.pick(_state.value.billboard, featured)
@@ -107,40 +105,9 @@ class HomeViewModel(
         cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
     }
 
-    private fun collapseRows(rawRows: List<RawRow>, membership: Map<UUID, BaseItemDto>): List<RowUi> =
-        rawRows.map { raw ->
-            val min = raw.groupMinMembers
-            if (min == null || membership.isEmpty()) raw.row
-            else raw.row.copy(items = CollectionGrouping.collapse(raw.row.items, membership, min))
-        }
-
-    /**
-     * Kicks off collection-membership loading in [viewModelScope] and waits briefly ([MEMBERSHIP_WAIT_MS]).
-     * When cached in [LibraryRepository], it returns immediately; on a cold 200-collection load,
-     * Home renders right away and re-collapses in place once membership arrives.
-     */
-    private suspend fun ensureMembership() {
-        val job = membershipJob?.takeIf { it.isActive } ?: viewModelScope.launch {
-            val loaded = optional(emptyMap()) { library.collectionMembership(session) }
-            if (loaded != cachedMembership) {
-                cachedMembership = loaded
-                val raw = lastRawRows
-                if (raw.isNotEmpty() && loaded.isNotEmpty()) {
-                    val grouped = collapseRows(raw, loaded)
-                    _state.update { st ->
-                        if (st.loading || st.rows.isEmpty()) st else st.copy(rows = grouped)
-                    }
-                    cache.save(
-                        cacheKey,
-                        _state.value.billboard,
-                        grouped.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) },
-                    )
-                }
-            }
-        }.also { membershipJob = it }
-        if (cachedMembership.isEmpty()) {
-            withTimeoutOrNull(MEMBERSHIP_WAIT_MS) { job.join() }
-        }
+    override suspend fun onRegrouped(rows: List<RowUi>) {
+        _state.update { st -> if (st.loading || st.rows.isEmpty()) st else st.copy(rows = rows) }
+        cache.save(cacheKey, _state.value.billboard, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
     }
 
     override fun onError(e: Exception) {
@@ -190,7 +157,7 @@ class HomeViewModel(
                 LibraryRepository.isMovies(it) ||
                     LibraryRepository.isShows(it) ||
                     LibraryRepository.isHomeVideos(it) ||
-                    LibraryViews.isMixed(it) ||
+                    LibraryRepository.isMixed(it) ||
                     LibraryViews.isMusicVideos(it)
             }
             .map { v ->
@@ -229,7 +196,7 @@ class HomeViewModel(
         val myList = async { row(KEY_MY_LIST, "My List", RowStyle.Poster) { library.favorites(s) } }
         val genres = async { genreRows { name -> KidsGenres.any { name.contains(it, ignoreCase = true) } } }
         val seasonal = async { seasonRows(kids = true) }
-        val views = library.views(s).filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) || LibraryViews.isMixed(it) }
+        val views = library.views(s).filter { LibraryRepository.isMovies(it) || LibraryRepository.isShows(it) || LibraryRepository.isMixed(it) }
         val latest = views.map { v -> async { row("latest/${v.id}", "New in ${v.name}", RowStyle.Poster) { library.latest(s, v.id) } } }
         membershipWait.await()
         val rows = buildList {
@@ -258,8 +225,11 @@ class HomeViewModel(
     /**
      * The seasonal rows on today's date (the TV's local date): "Christmas Movies" from November 15
      * through January 1, "Halloween Movies" in October (not on kids profiles). See [Seasons].
+     * None when the profile turned them off.
      */
     private suspend fun seasonRows(kids: Boolean): List<RawRow> = coroutineScope {
+        // Read from the store, not its snapshot, which may still be the old value right after a change.
+        if (!settings.settings(session.account.key).first().seasonalRows) return@coroutineScope emptyList()
         Seasons.active(today(), kids).map { season -> async { seasonRow(season) } }.awaitAll().filterNotNull()
     }
 
@@ -288,7 +258,6 @@ class HomeViewModel(
 
     companion object {
         private const val TAG = "EmberfinHome"
-        private const val MEMBERSHIP_WAIT_MS = 150L
         const val KEY_RESUME = "resume"
         const val KEY_NEXT_UP = "nextup"
         const val KEY_MY_LIST = "mylist"
