@@ -22,6 +22,7 @@ import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.details.DetailsScreen
 import com.johnw.emberfin.details.PersonScreen
 import com.johnw.emberfin.details.ThemeMusic
+import com.johnw.emberfin.diagnostics.DiagnosticsScreen
 import com.johnw.emberfin.library.FolderScreen
 import com.johnw.emberfin.player.PlayerArgs
 import com.johnw.emberfin.player.PlayerScreen
@@ -62,6 +63,7 @@ class AppNavigator(
     fun search() = nav.navigate(SearchRoute) { launchSingleTop = true }
     fun settings() = nav.navigate(SettingsRoute) { launchSingleTop = true }
     fun licenses() = nav.navigate(LicensesRoute) { launchSingleTop = true }
+    fun diagnostics() = nav.navigate(DiagnosticsRoute) { launchSingleTop = true }
     /** After signing a profile out: the picker, with nothing underneath. */
     fun profilesFresh() = nav.navigate(ProfilesRoute) { popUpTo(0) { inclusive = true } }
     /** No profiles left (or the last one expired): the sign-in flow as on first run. */
@@ -225,6 +227,7 @@ fun EmberfinNavHost(
         composable<VoiceSearchRoute> { entry -> SearchScreen(app, initialQuery = entry.toRoute<VoiceSearchRoute>().query) }
         composable<SettingsRoute> { SettingsScreen(app) }
         composable<LicensesRoute> { LicensesScreen(app) }
+        composable<DiagnosticsRoute> { DiagnosticsScreen(app) }
     }
 }
 

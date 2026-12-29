@@ -31,6 +31,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
@@ -38,6 +39,10 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.johnw.emberfin.diagnostics.DiagnosticsContent
+import com.johnw.emberfin.diagnostics.DiagnosticsState
+import com.johnw.emberfin.diagnostics.QrCode
+import com.johnw.emberfin.diagnostics.REPORT_TAG
 import com.johnw.emberfin.library.GridContent
 import com.johnw.emberfin.library.GridKind
 import com.johnw.emberfin.library.SimpleGridState
@@ -233,6 +238,26 @@ class DpadTest {
         rule.onNodeWithText("A–Z").assertIsFocused()
         press(Key.DirectionCenter, inDialog = true)
         assertEquals(0, picked)
+    }
+
+    @Test fun diagnosticsCopiesAndScrollsTheReport() {
+        val copied = mutableListOf<String>()
+        val report = (1..60).joinToString("\n") { "Line $it" }
+        show { DiagnosticsContent(DiagnosticsState(report, QrCode.encode("https://example.com")), onCopy = { copied += it }) }
+        rule.onNodeWithText("Copy").assertIsFocused()
+        rule.onNodeWithContentDescription("QR code for a bug report").assertIsDisplayed()
+        press(Key.DirectionCenter)
+        assertEquals(listOf(report), copied)
+        rule.onNodeWithText("Copied").assertIsFocused()
+        press(Key.DirectionDown)
+        rule.onNodeWithTag(REPORT_TAG).assertIsFocused()
+        // Down scrolls the report; Up scrolls it back, then returns to the button.
+        press(Key.DirectionDown)
+        rule.onNodeWithTag(REPORT_TAG).assertIsFocused()
+        press(Key.DirectionUp)
+        rule.onNodeWithTag(REPORT_TAG).assertIsFocused()
+        press(Key.DirectionUp)
+        rule.onNodeWithText("Copied").assertIsFocused()
     }
 
     @Test fun textFieldsLetTheDpadLeaveAndDoneSubmits() {

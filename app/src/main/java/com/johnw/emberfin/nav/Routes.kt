@@ -35,3 +35,4 @@ import kotlinx.serialization.Serializable
 @Serializable data class VoiceSearchRoute(val query: String)
 @Serializable data object SettingsRoute
 @Serializable data object LicensesRoute
+@Serializable data object DiagnosticsRoute

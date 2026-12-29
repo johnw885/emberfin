@@ -1,6 +1,6 @@
 # Emberfin privacy policy
 
-_Last updated: 28 December 2026_
+_Last updated: 29 December 2026_
 
 Emberfin is an open-source app for Android TV and Google TV that plays media from a Jellyfin server
 you run or have access to. This policy covers the Emberfin app on Google Play and the builds
@@ -33,9 +33,24 @@ home servers only offer it on the local network.
 - Your settings, an optional profile PIN (stored only as a salted hash), a kids-mode flag per
   profile, the audio and subtitle choice per series, and a cache of home-screen rows so the app
   opens quickly.
+- The last five playback errors, for the Diagnostics screen: time, error type, HTTP status, the
+  file's container and codecs, and what the app did about it. No titles, addresses or names. They are
+  excluded from Android backups.
 
 All of this stays on the device. Signing out removes the profile's token; uninstalling the app
 removes everything.
+
+## Diagnostics and bug reports
+
+Settings → About → Diagnostics shows what helps with a bug report: the app version, the device and
+Android version, what the display, decoders and audio output support, a few playback settings, the
+Jellyfin version and whether it uses `http` or `https`, the kind of the last connection problem and
+the last five playback errors. It leaves out server addresses, usernames, access tokens, titles, ids
+and error messages.
+
+Emberfin doesn't send this anywhere. It leaves the device only if you copy it, or scan the QR code:
+that opens GitHub's bug form in your phone's browser with the report in the link, so GitHub receives
+it when the page opens. It becomes public only when you submit the form, and you can edit it first.
 
 ## Permissions
 

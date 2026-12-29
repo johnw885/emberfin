@@ -14,6 +14,7 @@ import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.data.SharedHttp
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.diagnostics.PlaybackErrorLog
 import com.johnw.emberfin.player.SeriesTracks
 import com.johnw.emberfin.remote.RemoteControl
 import com.johnw.emberfin.settings.SettingsStore
@@ -36,6 +37,7 @@ class EmberfinApp : Application(), SingletonImageLoader.Factory {
     val remote: RemoteControl by inject()
     val userData: UserDataVersion by inject()
     val health: ApiHealth by inject()
+    val playbackErrors: PlaybackErrorLog by inject()
 
     override fun onCreate() {
         super.onCreate()
