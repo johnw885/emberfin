@@ -40,7 +40,10 @@ removes everything.
 ## Permissions
 
 Emberfin uses the internet and network-state permissions to reach your server, and a wake lock to
-keep the screen on during playback. Voice search uses the system's speech recognizer; Emberfin
+keep the screen on during playback. On Android 17 and newer it also asks for access to devices on
+your local network (`ACCESS_LOCAL_NETWORK`, shown as "Nearby devices"). It uses that only to find
+Jellyfin servers on your home network and to connect to the one you choose; it doesn't look for or
+record anything else there. You can refuse it: servers on the internet still work. Voice search uses the system's speech recognizer; Emberfin
 itself never records audio.
 
 The `androidx.tvprovider` library also declares Android TV's `READ_EPG_DATA` and `WRITE_EPG_DATA`

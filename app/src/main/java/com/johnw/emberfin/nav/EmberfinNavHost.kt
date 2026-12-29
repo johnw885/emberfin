@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -26,6 +27,7 @@ import com.johnw.emberfin.player.PlayerArgs
 import com.johnw.emberfin.player.PlayerScreen
 import com.johnw.emberfin.profiles.AddProfileScreen
 import com.johnw.emberfin.profiles.ProfilesScreen
+import com.johnw.emberfin.profiles.rememberLocalNetworkRequest
 import com.johnw.emberfin.shell.MainScreen
 import com.johnw.emberfin.search.DeepLink
 import com.johnw.emberfin.search.SearchScreen
@@ -36,6 +38,7 @@ import com.johnw.emberfin.ui.Wordmark
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import androidx.navigation.NavDestination.Companion.hasRoute
 import com.johnw.emberfin.remote.RemoteControl
@@ -172,14 +175,21 @@ fun EmberfinNavHost(
     ) {
         composable<StartRoute> {
             Splash()
-            LaunchedEffect(Unit) {
-                val accounts = sessions.restore()
-                when {
-                    accounts.isEmpty() -> nav.navigate(AddProfileRoute(firstRun = true)) { popUpTo(0) { inclusive = true } }
-                    sessions.current.value != null -> app.main()
-                    else -> nav.navigate(ProfilesRoute) { popUpTo(0) { inclusive = true } }
+            val scope = rememberCoroutineScope()
+            val open = {
+                scope.launch {
+                    val accounts = sessions.restore()
+                    when {
+                        accounts.isEmpty() -> nav.navigate(AddProfileRoute(firstRun = true)) { popUpTo(0) { inclusive = true } }
+                        sessions.current.value != null -> app.main()
+                        else -> nav.navigate(ProfilesRoute) { popUpTo(0) { inclusive = true } }
+                    }
                 }
+                Unit
             }
+            // Once per launch, before a saved profile's server is contacted. With no profile yet, "Add a profile" asks.
+            val askThenOpen = rememberLocalNetworkRequest(onAnswer = open)
+            LaunchedEffect(Unit) { if (sessions.accounts.first().isEmpty()) open() else askThenOpen() }
         }
         composable<ProfilesRoute> { ProfilesScreen(onOpen = app::main, onAdd = app::addProfile) }
         composable<AddProfileRoute> { entry ->

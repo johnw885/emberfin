@@ -40,10 +40,12 @@ import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.johnw.emberfin.data.Account
+import com.johnw.emberfin.data.ApiHealth
 import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.data.JellyfinClientFactory
 import com.johnw.emberfin.data.PinGuard
 import com.johnw.emberfin.data.ProfileLock
+import com.johnw.emberfin.data.ServerRepository
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
 import androidx.compose.foundation.layout.padding
@@ -68,7 +70,12 @@ import kotlinx.coroutines.launch
 import org.jellyfin.sdk.model.serializer.toUUID
 import org.koin.compose.viewmodel.koinViewModel
 
-class ProfilesViewModel(private val sessions: SessionManager, private val clients: JellyfinClientFactory) : ViewModel() {
+class ProfilesViewModel(
+    private val sessions: SessionManager,
+    private val clients: JellyfinClientFactory,
+    private val servers: ServerRepository,
+    private val health: ApiHealth,
+) : ViewModel() {
     /** Saved profiles, most recently used first. Null until loaded. */
     val accounts: StateFlow<List<Account>?> = sessions.accounts
         .map { list -> list.sortedByDescending { it.lastUsed } }
@@ -104,11 +111,19 @@ class ProfilesViewModel(private val sessions: SessionManager, private val client
 
     suspend fun open(account: Account) = sessions.activate(account)
 
+    /** Moves [account]'s server to a new address and opens the profile there. Null when done, else what went wrong. */
+    suspend fun changeServer(account: Account, address: String): ConnectError? = changeServer(sessions, servers, health, account, address)
+
     fun setLock(account: Account, lock: ProfileLock) {
         written[account.key] = lock
         viewModelScope.launch { sessions.setLock(account, lock) }
     }
 }
+
+internal suspend fun changeServer(sessions: SessionManager, servers: ServerRepository, health: ApiHealth, account: Account, address: String): ConnectError? =
+    sessions.changeServerAddress(account, address, servers).exceptionOrNull()
+        ?.let(ConnectError::changingAddress)
+        ?.also { it.problem?.let(health::remember) }
 
 /** What the picker is asking for right now. */
 private sealed interface Prompt {
@@ -116,14 +131,16 @@ private sealed interface Prompt {
     data class Unlock(val account: Account, val then: () -> Unit) : Prompt
     /** Kids mode and PIN options for a profile. */
     data class Options(val account: Account) : Prompt
+    /** A new address for the profile's server. */
+    data class Server(val account: Account) : Prompt
     /** A new PIN: typed once, then [first] is set and it's typed again to confirm. */
     data class NewPin(val account: Account, val first: String? = null) : Prompt
 }
 
 /**
  * "Who's watching?": every profile saved on this TV, plus Add profile. A profile with a PIN asks
- * for it before opening. "Manage profiles" switches the tiles to editing kids mode and the PIN
- * (behind the profile's own PIN, if it has one).
+ * for it before opening. "Manage profiles" switches the tiles to editing kids mode, the PIN
+ * and its server's address (behind the profile's own PIN, if it has one).
  */
 @Composable
 fun ProfilesScreen(onOpen: () -> Unit, onAdd: () -> Unit, vm: ProfilesViewModel = koinViewModel()) {
@@ -208,7 +225,7 @@ fun ProfilesScreen(onOpen: () -> Unit, onAdd: () -> Unit, vm: ProfilesViewModel 
             val lock = vm.lock(p.account)
             val kidsLabel = if (lock.kids) "Kids profile: On (turn off)" else "Kids profile: Off (turn on)"
             val pinLabel = if (lock.hasPin) "Change the PIN" else "Set a PIN"
-            val labels = listOfNotNull(kidsLabel, pinLabel, "Remove the PIN".takeIf { lock.hasPin }, "Done")
+            val labels = listOfNotNull(kidsLabel, pinLabel, "Remove the PIN".takeIf { lock.hasPin }, SERVER_LABEL, "Done")
             ChoiceDialog(
                 title = p.account.userName.ifBlank { "Profile" },
                 options = labels,
@@ -218,12 +235,20 @@ fun ProfilesScreen(onOpen: () -> Unit, onAdd: () -> Unit, vm: ProfilesViewModel 
                         kidsLabel -> { vm.setLock(p.account, lock.copy(kids = !lock.kids)); prompt = null }
                         pinLabel -> prompt = Prompt.NewPin(p.account)
                         "Remove the PIN" -> { vm.setLock(p.account, lock.withPin(null)); prompt = null }
+                        SERVER_LABEL -> prompt = Prompt.Server(p.account)
                         else -> prompt = null
                     }
                 },
                 onDismiss = { prompt = null },
             )
         }
+        is Prompt.Server -> ChangeServerDialog(
+            serverName = p.account.serverName,
+            currentUrl = p.account.serverUrl,
+            onSave = { vm.changeServer(p.account, it) },
+            onDone = { prompt = null; onOpen() },
+            onDismiss = { prompt = null },
+        )
         is Prompt.NewPin -> PinPad(
             title = if (p.first == null) "Choose a 4-digit PIN" else "Enter the PIN again",
             subtitle = "For ${p.account.userName}. This TV asks for it before opening the profile.",
@@ -239,6 +264,8 @@ fun ProfilesScreen(onOpen: () -> Unit, onAdd: () -> Unit, vm: ProfilesViewModel 
         null -> Unit
     }
 }
+
+private const val SERVER_LABEL = "Change the server's address"
 
 @Composable
 private fun ProfileTile(

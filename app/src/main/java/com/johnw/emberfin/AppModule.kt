@@ -1,11 +1,13 @@
 package com.johnw.emberfin
 
+import android.content.Context
 import com.johnw.emberfin.browse.PreviewPlayer
 import com.johnw.emberfin.data.AccountStore
 import com.johnw.emberfin.data.ApiHealth
 import com.johnw.emberfin.data.AuthRepository
 import com.johnw.emberfin.data.JellyfinClientFactory
 import com.johnw.emberfin.data.LibraryRepository
+import com.johnw.emberfin.data.LocalNetwork
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.ServerRepository
 import com.johnw.emberfin.data.SessionManager
@@ -40,7 +42,7 @@ import org.koin.dsl.module
  */
 fun appModule(app: EmberfinApp) = module {
     single { app.appScope }
-    single { ApiHealth() }
+    single { get<Context>().let { context -> ApiHealth(localNetworkMissing = { LocalNetwork.isMissing(context) }) } }
     single { SessionStore(get()) }
     single { AccountStore(get()) }
     // Created at start, so the settings file is read in the background straight away.
@@ -70,8 +72,8 @@ fun appModule(app: EmberfinApp) = module {
     single(createdAtStart = true) { WatchNext(get(), get(), get(), get(), get(), get()) }
     single { ThemeMusic(get(), get(), get()) }
 
-    viewModel { ProfilesViewModel(get(), get()) }
-    viewModel { AddProfileViewModel(get(), get(), get()) }
+    viewModel { ProfilesViewModel(get(), get(), get(), get()) }
+    viewModel { AddProfileViewModel(get(), get(), get(), get()) }
     viewModel { MainViewModel(get(), get<SessionManager>().require(), get()) }
     viewModel { HomeViewModel(get(), get<SessionManager>().require(), get(), get(), get(), get(), get()) }
     viewModel { (tab: Tab) -> LibraryTabViewModel(get(), get<SessionManager>().require(), get(), get(), tab) }
@@ -79,5 +81,5 @@ fun appModule(app: EmberfinApp) = module {
     viewModel { (itemId: String) -> DetailsViewModel(get(), get<SessionManager>().require(), get(), itemId) }
     viewModel { (personId: String) -> PersonViewModel(get(), get<SessionManager>().require(), personId) }
     viewModel { SearchViewModel(get(), get<SessionManager>().require()) }
-    viewModel { SettingsViewModel(get(), get(), get(), get<SessionManager>().require()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get<SessionManager>().require(), get(), get()) }
 }

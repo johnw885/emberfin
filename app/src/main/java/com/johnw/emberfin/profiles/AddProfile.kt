@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,13 +52,13 @@ import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.Text
 import com.johnw.emberfin.BuildConfig
 import com.johnw.emberfin.browse.stopHorizontalExit
+import com.johnw.emberfin.data.ApiHealth
 import com.johnw.emberfin.data.AuthRepository
+import com.johnw.emberfin.data.ConnectionProblem
 import com.johnw.emberfin.data.QuickConnectState
 import com.johnw.emberfin.data.ServerInfo
 import com.johnw.emberfin.data.ServerRepository
-import com.johnw.emberfin.data.ServerVersions
 import com.johnw.emberfin.data.SessionManager
-import com.johnw.emberfin.data.UnsupportedServerException
 import com.johnw.emberfin.data.isUnreachable
 import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.ui.ActionButton
@@ -91,7 +92,7 @@ data class AddState(
     val step: AddStep = AddStep.Server,
     val url: String = "",
     val busy: Boolean = false,
-    val error: String? = null,
+    val error: ConnectError? = null,
     val local: List<LocalServer> = emptyList(),
 )
 
@@ -100,10 +101,12 @@ class AddProfileViewModel(
     private val servers: ServerRepository,
     private val auth: AuthRepository,
     private val sessions: SessionManager,
+    private val health: ApiHealth,
 ) : ViewModel() {
     private val _state = MutableStateFlow(AddState())
     val state: StateFlow<AddState> = _state.asStateFlow()
     private var job: Job? = null
+    private var discovery: Job? = null
     private val usersByServer = mutableMapOf<String, List<String>>()
 
     init {
@@ -111,7 +114,12 @@ class AddProfileViewModel(
             val url = sessions.lastServerUrl.first() ?: BuildConfig.DEV_SERVER_URL
             _state.update { if (it.url.isEmpty()) it.copy(url = url) else it }
         }
-        viewModelScope.launch {
+    }
+
+    /** Looks for servers on the home network. The screen calls it once it has asked for permission to. */
+    fun discover() {
+        if (discovery?.isActive == true) return
+        discovery = viewModelScope.launch {
             runCatchingCancellable {
                 servers.discoverLocal().collect { found ->
                     val server = LocalServer(name = found.name ?: "Jellyfin", address = found.address ?: return@collect)
@@ -132,11 +140,7 @@ class AddProfileViewModel(
                     usersByServer[info.id] = users
                     _state.update { it.copy(step = AddStep.Method(info, users), busy = false) }
                 }
-                .onFailure { e ->
-                    val msg = if (e is UnsupportedServerException) "Emberfin needs Jellyfin ${ServerVersions.MINIMUM} or newer; this server runs ${e.version}."
-                    else "Can't reach that server (${e.message})."
-                    _state.update { it.copy(busy = false, error = msg) }
-                }
+                .onFailure { e -> fail(ConnectError.connecting(e)) }
         }
     }
 
@@ -162,9 +166,7 @@ class AddProfileViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = if (started) "Quick Connect stopped (${e.message}). Press Back and try again."
-                else "Quick Connect failed (${e.message}). Is it turned on in the server's dashboard?"
-                _state.update { it.copy(error = msg) }
+                fail(ConnectError.quickConnect(e, started))
             }
         }
     }
@@ -182,9 +184,16 @@ class AddProfileViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(busy = false, error = signInErrorMessage(e)) }
+                fail(ConnectError.signingIn(e))
             }
         }
+    }
+
+    fun clearError() = _state.update { it.copy(error = null) }
+
+    private fun fail(error: ConnectError) {
+        error.problem?.let(health::remember)
+        _state.update { it.copy(busy = false, error = error) }
     }
 
     /** Back: one step at a time. Returns false at the first step so the screen can leave. */
@@ -204,23 +213,31 @@ class AddProfileViewModel(
 }
 
 /** Classifies a sign-in failure so network, server, permission, and credential errors read accurately. */
-internal fun signInErrorMessage(status: Int?, unreachable: Boolean, detail: String? = null): String = when {
+internal fun signInErrorMessage(status: Int?, unreachable: Boolean): String = when {
     unreachable -> "Can't reach the server. Check the connection and try again."
     status == 403 -> "This account isn't allowed to sign in here (403)."
     status != null && status in 500..599 -> "The server had an error ($status). Try again in a moment."
     status == 400 || status == 401 -> "Sign-in failed. Check the username and password."
     status != null -> "Sign-in failed (HTTP $status)."
-    else -> "Sign-in failed${detail?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "."}"
+    else -> "Sign-in failed. Try again."
 }
 
-internal fun signInErrorMessage(e: Throwable): String =
-    signInErrorMessage((e as? InvalidStatusException)?.status, e.isUnreachable(), e.message)
+internal fun signInErrorMessage(e: Throwable): String {
+    val status = (e as? InvalidStatusException)?.status
+    // A status is the server's own answer to the sign-in (401 = wrong password), so it's read as that.
+    val problem = if (status == null) ConnectionProblem.of(e) else ConnectionProblem.UNKNOWN
+    return if (problem != ConnectionProblem.UNKNOWN) problem.message else signInErrorMessage(status, e.isUnreachable())
+}
 
 @Composable
 fun AddProfileScreen(firstRun: Boolean, onDone: () -> Unit, onBack: () -> Unit, expiredUser: String? = null, vm: AddProfileViewModel = koinViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     BackHandler { if (!vm.back()) onBack() }
     LaunchedEffect(state.step) { if (state.step == AddStep.Done) onDone() }
+    // Asked before anything here touches the network: looking for servers, then connecting.
+    val askThenDiscover = rememberLocalNetworkRequest(onAnswer = vm::discover)
+    var asked by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (asked) vm.discover() else { asked = true; askThenDiscover() } }
 
     Column(
         Modifier.fillMaxSize().background(Emberfin.colors.background).padding(48.dp),
@@ -245,7 +262,14 @@ fun AddProfileScreen(firstRun: Boolean, onDone: () -> Unit, onBack: () -> Unit, 
         }
         state.error?.let {
             Spacer(Modifier.height(18.dp))
-            Text(it, style = EmberfinType.body, color = Emberfin.colors.error)
+            ConnectErrorText(it, onRetry = {
+                vm.discover()
+                when (val step = state.step) {
+                    AddStep.Server -> vm.connect(state.url)
+                    is AddStep.QuickConnect -> vm.quickConnect(step.server)
+                    else -> vm.clearError() // The password form still has what was typed.
+                }
+            })
         }
     }
 }
