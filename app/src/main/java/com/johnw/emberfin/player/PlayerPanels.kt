@@ -177,7 +177,7 @@ fun BoxScope.PostPlayView(post: PostPlay, focus: Int) {
             .align(Alignment.BottomStart)
             .fillMaxWidth()
             .then(if (post.ended) Modifier.fillMaxSize().background(Color(0xFF0E0F11)) else Modifier)
-            .padding(bottom = if (post.ended) 32.dp else 24.dp),
+            .padding(bottom = if (post.ended) 32.dp else 27.dp),
         verticalArrangement = if (post.ended) Arrangement.Center else Arrangement.Top,
     ) {
         if (post.ended) {

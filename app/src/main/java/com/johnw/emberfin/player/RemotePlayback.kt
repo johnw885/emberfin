@@ -29,6 +29,8 @@ class RemotePlayback(
         fun onInput()
         /** The "still watching?" prompt is up. */
         val askingStillWatching: Boolean
+        /** A dialog, menu or panel is up, or nothing is playing yet: the skip keys do nothing. */
+        val skipBlocked: Boolean
         fun stop()
         fun continueWatching()
         fun advance()
@@ -72,6 +74,14 @@ class RemotePlayback(
         if (!play || !host.askingStillWatching) return false
         host.continueWatching()
         return true
+    }
+
+    /** Fast-forward and rewind keys: the same steps as a phone's, showing the overlay. */
+    fun onSessionSkip(forward: Boolean) {
+        host.onInput()
+        if (host.skipBlocked) return
+        controller.seekTo(controller.player.currentPosition + if (forward) SKIP_MS else -SKIP_MS)
+        host.ping()
     }
 
     /** Unpause from a phone also answers a waiting "still watching?" prompt. */

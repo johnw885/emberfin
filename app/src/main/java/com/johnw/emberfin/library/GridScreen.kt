@@ -1,5 +1,7 @@
 package com.johnw.emberfin.library
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,15 +19,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import com.johnw.emberfin.browse.BrowseViewModel
+import com.johnw.emberfin.browse.ItemMenuHost
 import com.johnw.emberfin.browse.LocalAutoFocus
+import com.johnw.emberfin.browse.RefreshOnUserData
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryQuery
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.LibrarySort
+import com.johnw.emberfin.data.loadAllPages
+import com.johnw.emberfin.nav.AppNavigator
+import com.johnw.emberfin.nav.FolderRoute
+import com.johnw.emberfin.ui.Art
 import com.johnw.emberfin.ui.Dimens
 import com.johnw.emberfin.ui.ItemFormat
 import com.johnw.emberfin.ui.LandscapeTile
@@ -34,6 +44,8 @@ import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinType
 import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.shell.LibraryViews
+import com.johnw.emberfin.shell.isFolderKind
+import com.johnw.emberfin.shell.openItem
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -41,58 +53,72 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 
-enum class GridKind(val title: String) { MyList("My List"), HomeVideos("Home Videos"), MusicVideos("Music Videos") }
+enum class GridKind(val title: String) { MyList("My List"), HomeVideos("Home Videos"), MusicVideos("Music Videos"), Folders("Folders") }
 
 data class SimpleGridState(val items: List<BaseItemDto> = emptyList(), val loading: Boolean = true, val error: String? = null)
 
-/** My List (favourites, posters) or Home Videos (every home-video library, newest first, 16:9 stills). */
+/**
+ * My List (favourites, posters), Home Videos or Music Videos (every such library, newest first,
+ * 16:9 stills), or what's inside a folder: [folder], or the Folders tab itself when null.
+ */
 class GridViewModel(
     library: LibraryRepository,
     session: ActiveSession,
     versions: UserDataVersion,
     val kind: GridKind,
+    private val folder: FolderRoute? = null,
 ) : BrowseViewModel(library, session, versions) {
     private val _state = MutableStateFlow(SimpleGridState())
     val state: StateFlow<SimpleGridState> = _state.asStateFlow()
+    val title: String = folder?.title ?: kind.title
     var lastFocused = 0
 
     init { refresh() }
 
     fun refresh() = launchRefresh {
+        // On a first load the pages show as they arrive; a refresh keeps the full list on screen until it's done.
+        val firstLoad = _state.value.items.isEmpty()
+        val showSoFar: (List<BaseItemDto>) -> Unit = { if (firstLoad && it.isNotEmpty()) _state.value = SimpleGridState(it, loading = true) }
         val items = when (kind) {
-            GridKind.MyList -> library.favorites(session, limit = 300)
-            GridKind.HomeVideos -> coroutineScope {
-                library.views(session).filter(LibraryRepository::isHomeVideos).map { view ->
-                    async {
-                        library.page(
-                            session,
-                            LibraryQuery(parentId = view.id, kinds = LibraryRepository.HomeVideoKinds, sort = LibrarySort.Released),
-                            start = 0, limit = 500,
-                        ).items
-                    }
-                }.awaitAll().let(::newestFirst)
-            }
-            GridKind.MusicVideos -> coroutineScope {
-                val kinds = listOf(BaseItemKind.MUSIC_VIDEO, BaseItemKind.VIDEO)
-                library.views(session).filter(LibraryViews::isMusicVideos).map { view ->
-                    async {
-                        library.page(
-                            session,
-                            LibraryQuery(parentId = view.id, kinds = kinds, sort = LibrarySort.Released),
-                            start = 0, limit = 500,
-                        ).items
-                    }
-                }.awaitAll().let(::newestFirst)
+            GridKind.MyList -> loadAllPages(onPage = showSoFar) { start, limit -> library.favoritesPage(session, start, limit) }
+            GridKind.HomeVideos -> videos(LibraryRepository.HomeVideoKinds, showSoFar, LibraryRepository::isHomeVideos)
+            GridKind.MusicVideos -> videos(listOf(BaseItemKind.MUSIC_VIDEO, BaseItemKind.VIDEO), showSoFar, LibraryViews::isMusicVideos)
+            GridKind.Folders -> {
+                // The tab itself lists the server's Folders view, which holds the libraries.
+                val id = folder?.let { UUID.fromString(it.id) } ?: library.views(session).firstOrNull(LibraryRepository::isFolders)?.id
+                if (id == null) emptyList()
+                else loadAllPages(onPage = { showSoFar(it.filter(LibraryRepository::showsInFolder)) }) { start, limit ->
+                    library.folderPage(session, id, start, limit)
+                }.filter(LibraryRepository::showsInFolder)
             }
         }
         _state.value = SimpleGridState(items, loading = false)
     }
 
+    /** Everything in the libraries that match [isKind], newest first. */
+    private suspend fun videos(
+        kinds: List<BaseItemKind>,
+        showSoFar: (List<BaseItemDto>) -> Unit,
+        isKind: (BaseItemDto) -> Boolean,
+    ): List<BaseItemDto> = coroutineScope {
+        val views = library.views(session).filter(isKind)
+        views.map { view ->
+            async {
+                val q = LibraryQuery(parentId = view.id, kinds = kinds, sort = LibrarySort.Released)
+                // Several libraries are merged by date, so theirs show once all are in.
+                loadAllPages(onPage = if (views.size == 1) showSoFar else ({ })) { start, limit -> library.page(session, q, start, limit) }
+            }
+        }.awaitAll().let(::newestFirst)
+    }
+
     override fun onError(e: Exception) {
-        _state.update { it.copy(loading = false, error = com.johnw.emberfin.home.loadError(kind.title, e)) }
+        _state.update { it.copy(loading = false, error = com.johnw.emberfin.home.loadError(title.ifEmpty { "this folder" }, e)) }
     }
 }
 
@@ -100,25 +126,64 @@ class GridViewModel(
 internal fun newestFirst(libraries: List<List<BaseItemDto>>): List<BaseItemDto> =
     libraries.flatten().distinctBy { it.id }.sortedWith(compareByDescending(nullsFirst()) { it.premiereDate })
 
+/** A folder opened from the Folders tab (or from another folder): the same grid on its own screen. */
 @Composable
-fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseItemDto) -> Unit) {
+fun FolderScreen(
+    route: FolderRoute,
+    nav: AppNavigator,
+    vm: GridViewModel = koinViewModel(key = "folder/${route.id}") { parametersOf(GridKind.Folders, route) },
+) {
+    BackHandler { nav.back() }
+    RefreshOnUserData(vm.loaded, vm::refresh)
+    Box(Modifier.fillMaxSize().background(Emberfin.colors.background)) {
+        ItemMenuHost(vm.session, onOpen = { openItem(nav, it) }, onChanged = { vm.refresh() }, loaded = { vm.loaded }) {
+            GridScreen(vm, onOpen = { openItem(nav, it) }, onPlay = { openItem(nav, it) }, top = 36.dp)
+        }
+    }
+}
+
+/** [top]: room above the title (the tabs leave space for the nav bar). */
+@Composable
+fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseItemDto) -> Unit, top: Dp = 86.dp) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val landscape = vm.kind == GridKind.HomeVideos || vm.kind == GridKind.MusicVideos
+    GridContent(
+        kind = vm.kind, title = vm.title, state = state, lastFocused = vm.lastFocused, onFocused = { vm.lastFocused = it },
+        art = { item, landscape -> if (landscape) ItemFormat.landscape(vm.session.api, item) else ItemFormat.poster(vm.session.api, item) },
+        inMyList = vm::inMyList, onOpen = onOpen, onPlay = onPlay, top = top,
+    )
+}
+
+/** The grid itself, without a ViewModel or server (so the D-pad tests can show it). */
+@Composable
+internal fun GridContent(
+    kind: GridKind,
+    title: String,
+    state: SimpleGridState,
+    lastFocused: Int,
+    onFocused: (Int) -> Unit,
+    art: (item: BaseItemDto, landscape: Boolean) -> Art?,
+    inMyList: (BaseItemDto) -> Boolean,
+    onOpen: (BaseItemDto) -> Unit,
+    onPlay: (BaseItemDto) -> Unit,
+    top: Dp = 86.dp,
+) {
+    val landscape = kind == GridKind.HomeVideos || kind == GridKind.MusicVideos
     val restore = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
     val autoFocus = LocalAutoFocus.current
     LaunchedEffect(state.items.isNotEmpty()) {
         if (state.items.isNotEmpty() && autoFocus()) runCatching { restore.requestFocus() }
     }
-    Column(Modifier.fillMaxSize().padding(top = 86.dp)) {
-        Text(vm.kind.title, style = EmberfinType.headline, color = Emberfin.colors.onBackground, modifier = Modifier.padding(start = Dimens.ScreenPadding))
+    Column(Modifier.fillMaxSize().padding(top = top)) {
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = EmberfinType.headline, color = Emberfin.colors.onBackground, modifier = Modifier.padding(horizontal = Dimens.ScreenPadding))
         when {
             state.error != null -> Message(state.error!!)
             !state.loading && state.items.isEmpty() -> Message(
-                when (vm.kind) {
+                when (kind) {
                     GridKind.MyList -> "Nothing in My List yet. Add titles with the + My List button."
                     GridKind.HomeVideos -> "No home videos yet."
                     GridKind.MusicVideos -> "No music videos yet."
+                    GridKind.Folders -> "Nothing to watch in here."
                 },
             )
         }
@@ -131,20 +196,21 @@ fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseIt
             modifier = Modifier.fillMaxSize(),
         ) {
             itemsIndexed(state.items, key = { _, it -> it.id.toString() }) { i, item ->
-                val m = if (i == vm.lastFocused.coerceAtMost(state.items.lastIndex)) Modifier.focusRequester(restore) else Modifier
+                val m = if (i == lastFocused.coerceAtMost(state.items.lastIndex)) Modifier.focusRequester(restore) else Modifier
                 if (landscape) {
                     LandscapeTile(
-                        art = ItemFormat.landscape(vm.session.api, item), title = item.name.orEmpty(),
+                        art = art(item, true), title = item.name.orEmpty(),
                         subtitle = ItemFormat.resumeLine(item) ?: item.premiereDate?.toLocalDate()?.toString(), progress = ItemFormat.progress(item),
-                        played = ItemFormat.played(item), onLongClick = com.johnw.emberfin.browse.itemMenuAction(item, vm::inMyList),
-                        onClick = { onPlay(item) }, onFocus = { vm.lastFocused = i }, modifier = m,
+                        played = ItemFormat.played(item), onLongClick = com.johnw.emberfin.browse.itemMenuAction(item, inMyList),
+                        onClick = { onPlay(item) }, onFocus = { onFocused(i) }, modifier = m,
                     )
                 } else {
                     PosterTile(
-                        art = ItemFormat.poster(vm.session.api, item), title = ItemFormat.title(item),
+                        art = art(item, false), title = ItemFormat.title(item),
                         progress = ItemFormat.progress(item), played = ItemFormat.played(item), showCaption = true,
-                        onLongClick = com.johnw.emberfin.browse.itemMenuAction(item, vm::inMyList),
-                        onClick = { onOpen(item) }, onFocus = { vm.lastFocused = i }, modifier = m,
+                        // A folder can't be watched or shown in My List, so it has no menu.
+                        onLongClick = if (isFolderKind(item.type)) null else com.johnw.emberfin.browse.itemMenuAction(item, inMyList),
+                        onClick = { onOpen(item) }, onFocus = { onFocused(i) }, modifier = m,
                     )
                 }
             }

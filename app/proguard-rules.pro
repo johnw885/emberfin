@@ -5,5 +5,8 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
+# Diagnostics lists an error's class name (never its message), so keep those names readable.
+-keepnames class * extends java.lang.Throwable
+
 # The Jellyfin SDK logs through SLF4J / kotlin-logging and doesn't ship a binding.
 -dontwarn org.slf4j.**

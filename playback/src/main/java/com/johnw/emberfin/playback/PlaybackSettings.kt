@@ -65,6 +65,8 @@ data class PlaybackSettings(
     val audioOutputMode: AudioOutputMode = AudioOutputMode.AUTO,
     val passthroughCodecs: PassthroughCodecs = PassthroughCodecs(),
     val ffmpegAudioEnabled: Boolean = true,
+    /** MANUAL: codecs whose passthrough failed while playing, decoded instead. Kept by the player, never saved. */
+    val failedPassthrough: Set<String> = emptySet(),
 ) {
     companion object {
         const val DEFAULT_MAX_BITRATE = 120_000_000

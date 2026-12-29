@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -22,18 +22,17 @@ import com.johnw.emberfin.browse.BrowseActions
 import com.johnw.emberfin.browse.BrowseLayout
 import com.johnw.emberfin.browse.BrowseViewModel
 import com.johnw.emberfin.browse.RowStyle
+import com.johnw.emberfin.browse.RawRow
 import com.johnw.emberfin.browse.RowUi
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.CachedRow
 import com.johnw.emberfin.data.CachedScreen
-import com.johnw.emberfin.data.CollectionGrouping
 import com.johnw.emberfin.data.DailyPicks
 import com.johnw.emberfin.data.LibraryQuery
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.LibrarySort
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.UserDataVersion
-import com.johnw.emberfin.shell.LibraryViews
 import com.johnw.emberfin.shell.Tab
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
@@ -51,6 +50,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
 
 data class Genre(val id: UUID, val name: String)
 
@@ -73,6 +73,16 @@ object GridPaging {
 
     /** After a page failed: not loading any more, so the next near-end tries again. */
     fun failed(g: GridState): GridState = g.copy(loading = false)
+}
+
+/**
+ * What a tab's "New in" row asks a library for: a mixed library holds both kinds, so Shows takes
+ * only its episodes (the server groups them into series) and Movies only its movies. Null = everything.
+ */
+internal fun latestKinds(view: BaseItemDto, tab: Tab): List<BaseItemKind>? = when {
+    !LibraryRepository.isMixed(view) -> null
+    tab == Tab.Shows -> listOf(BaseItemKind.EPISODE)
+    else -> LibraryRepository.MovieKinds
 }
 
 data class LibraryTabState(
@@ -101,6 +111,8 @@ class LibraryTabViewModel(
     private val kinds = if (tab == Tab.Shows) LibraryRepository.ShowKinds else LibraryRepository.MovieKinds
     private val cacheKey = com.johnw.emberfin.data.ScreenCacheKeys.tab(tab.name, session.account.key)
     private var pageJob: Job? = null
+    /** The billboard cached for the next launch (see [Billboard]). */
+    private var nextBillboard: BaseItemDto? = null
 
     init {
         viewModelScope.launch {
@@ -119,17 +131,18 @@ class LibraryTabViewModel(
         // Every library of this kind: one "New in" row
         // each; the billboard, genres and the "All" grid span them all.
         val views = library.views(session).filter {
-            if (tab == Tab.Shows) LibraryRepository.isShows(it) || LibraryViews.isMixed(it)
-            else LibraryRepository.isMovies(it) || LibraryViews.isMixed(it)
+            if (tab == Tab.Shows) LibraryRepository.isShows(it) || LibraryRepository.isMixed(it)
+            else LibraryRepository.isMovies(it) || LibraryRepository.isMixed(it)
         }
         val libraries = views.map { Library(it.id, it.name.orEmpty()) }
         val parent = views.singleOrNull()?.id
         coroutineScope {
             val featured = async { optional(emptyList()) { library.featured(session, kinds, parent) } }
-            val sets = async { optional(emptyMap()) { library.collectionMembership(session) } }
+            // Collection data never holds the tab up: rows show without it and group when it arrives.
+            val membershipWait = async { ensureMembership() }
             val latest = views.map { v ->
                 async {
-                    optional(null) { library.latest(session, v.id) }?.takeIf { it.isNotEmpty() }
+                    optional(null) { library.latest(session, v.id, kinds = latestKinds(v, tab)) }?.takeIf { it.isNotEmpty() }
                         ?.let { RowUi("latest/${v.id}", "New in ${v.name ?: tab.label}", RowStyle.Poster, it) }
                 }
             }
@@ -144,10 +157,11 @@ class LibraryTabViewModel(
                 }
             }
             // A collection shows as one tile (the "All" grid asks the server to do the same).
-            val membership = sets.await()
-            val rows = (latest.awaitAll().filterNotNull() + genreRows.awaitAll().filterNotNull())
-                .map { it.copy(items = CollectionGrouping.collapse(it.items, membership)) }
+            membershipWait.await()
+            val rawRows = (latest.awaitAll().filterNotNull() + genreRows.awaitAll().filterNotNull()).map { RawRow(it, 1) }
             val pick = Billboard.pick(_state.value.billboard, featured.await())
+            nextBillboard = pick.next
+            val rows = groupRows(rawRows)
             var resolvedQuery: LibraryQuery? = null
             var preservedCount = 0
             _state.update {
@@ -162,7 +176,7 @@ class LibraryTabViewModel(
                     grid = it.grid.copy(query = q, genres = genreList, libraries = libraries),
                 )
             }
-            cache.save(cacheKey, pick.next, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
+            saveRows(rows)
             val q = resolvedQuery
             if (q != null && preservedCount > 0) {
                 refreshPreservingGrid(q, preservedCount)
@@ -171,6 +185,14 @@ class LibraryTabViewModel(
             }
         }
     }
+
+    override suspend fun onRegrouped(rows: List<RowUi>) {
+        _state.update { if (it.loading || it.rows.isEmpty()) it else it.copy(rows = rows) }
+        saveRows(rows)
+    }
+
+    private suspend fun saveRows(rows: List<RowUi>) =
+        cache.save(cacheKey, nextBillboard, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
 
     /** Genre rows keep the day's order (see [LibraryRepository.daily]); the tab is in the key, as Shows and Movies ask for different kinds. */
     private fun dailyKey(rowKey: String) = "tab/${tab.name}/$rowKey"

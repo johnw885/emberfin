@@ -10,6 +10,8 @@ import kotlinx.serialization.Serializable
 @Serializable data object MainRoute
 @Serializable data class DetailsRoute(val itemId: String)
 @Serializable data class PersonRoute(val personId: String)
+/** What's inside a folder of the Folders tab. [title] has a default because an empty name can't be a path segment. */
+@Serializable data class FolderRoute(val id: String, val title: String = "")
 
 /**
  * [startMs] -1 = resume from the server's position, 0 = from the start. [queue] (optional) is the
@@ -33,3 +35,4 @@ import kotlinx.serialization.Serializable
 @Serializable data class VoiceSearchRoute(val query: String)
 @Serializable data object SettingsRoute
 @Serializable data object LicensesRoute
+@Serializable data object DiagnosticsRoute

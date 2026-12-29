@@ -45,3 +45,9 @@ body:
     attributes:
       label: Audio setup
       description: TV speakers, soundbar or receiver, and how it's connected (HDMI eARC/ARC, optical).
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: From Settings → About → Diagnostics. Its QR code opens this form with it filled in. It has no addresses, names or titles.
+      render: text

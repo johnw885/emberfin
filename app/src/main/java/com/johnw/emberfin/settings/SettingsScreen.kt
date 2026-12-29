@@ -35,6 +35,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.johnw.emberfin.nav.AppNavigator
 import com.johnw.emberfin.playback.AudioOutputMode
+import com.johnw.emberfin.profiles.ChangeServerDialog
 import com.johnw.emberfin.profiles.PinPad
 import com.johnw.emberfin.ui.ChoiceDialog
 import com.johnw.emberfin.ui.Dimens
@@ -57,6 +58,7 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
     val server by vm.server.collectAsStateWithLifecycle()
     var choice by remember { mutableStateOf<OpenChoice?>(null) }
     var approving by remember { mutableStateOf(false) }
+    var changingServer by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     BackHandler { nav.back() }
@@ -95,6 +97,8 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     hint = "Enter the Quick Connect code shown on the phone or browser",
                 ) { approving = true }
             }
+            // Never shows the address, so Settings stays safe to screenshot.
+            item { SettingRow("Change the server's address", value = server.name, hint = "When your server moved; profiles and settings are kept") { changingServer = true } }
             item {
                 SettingRow("Sign out of ${vm.account.userName}", value = null) {
                     choice = OpenChoice("Sign out of ${vm.account.userName} on this TV?", listOf("Sign out", "Cancel"), 1) { i ->
@@ -235,6 +239,11 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     vm.update { it.copy(themeMusic = !it.themeMusic) }
                 }
             }
+            item {
+                SettingRow("Seasonal rows on Home", onOff(s.seasonalRows), hint = "Christmas Movies from mid-November, Halloween Movies in October") {
+                    vm.update { it.copy(seasonalRows = !it.seasonalRows) }
+                }
+            }
 
             section("About")
             aboutSection(vm, server, nav) { title, labels, selected, onPick ->
@@ -244,6 +253,15 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
     }
 
     choice?.let { c -> ChoiceDialog(c.title, c.labels, c.selected, onPick = c.onPick, onDismiss = { choice = null }) }
+    if (changingServer) {
+        ChangeServerDialog(
+            serverName = server.name,
+            currentUrl = vm.account.serverUrl,
+            onSave = vm::changeServer,
+            onDone = { changingServer = false; nav.main() },
+            onDismiss = { changingServer = false },
+        )
+    }
     if (approving) {
         PinPad(
             title = "Sign in another device",

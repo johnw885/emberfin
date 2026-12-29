@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -187,6 +188,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
     // Clear any in-flight OK long-press state whenever a modal opens (B14).
     val anyModalOpen = streamInfo != null || menuOpen || episodes != null || state.postPlay != null || state.stillWatching != null || state.error != null
     LaunchedEffect(anyModalOpen) { if (anyModalOpen) okPending = false }
+    SideEffect { vm.dialogOpen = anyModalOpen }
     // A phone paused, seeked or changed a track: show where things are.
     LaunchedEffect(state.remotePing) {
         if (state.remotePing > 0) {
@@ -228,6 +230,17 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
     }
 
     val subtitleOptions = listOf<TrackOption?>(null) + state.subtitleTracks
+
+    /** Shows the track menu's audio (0) or subtitles (1) column, on the selected track. */
+    fun showMenuColumn(column: Int) {
+        menuOpen = true
+        menuColumn = column
+        menuRow = if (column == 0) {
+            state.audioTracks.indexOfFirst { it.index == state.selectedAudio }.coerceAtLeast(0)
+        } else {
+            subtitleOptions.indexOfFirst { it?.index == state.selectedSubtitle }.coerceAtLeast(0)
+        }
+    }
 
     /** Keys while "Are you still watching?" is up. */
     fun onPromptKey(code: Int) {
@@ -325,19 +338,21 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         if (panel != null) return true.also { onEpisodesKey(code, panel) }
         if (post != null) return true.also { onPostPlayKey(code, post) }
 
+        if (code == AndroidKey.KEYCODE_CAPTIONS) {
+            // Opens the menu on subtitles; there already, the same key closes it.
+            if (native.repeatCount == 0 && !state.loading) {
+                if (menuOpen && menuColumn == 1) menuOpen = false else showMenuColumn(1)
+            }
+            return true
+        }
+
         if (menuOpen) {
             val rows = if (menuColumn == 0) state.audioTracks.size else subtitleOptions.size
             when (code) {
                 AndroidKey.KEYCODE_DPAD_UP -> menuRow = (menuRow - 1).coerceAtLeast(0)
                 AndroidKey.KEYCODE_DPAD_DOWN -> menuRow = (menuRow + 1).coerceAtMost((rows - 1).coerceAtLeast(0))
-                AndroidKey.KEYCODE_DPAD_LEFT, AndroidKey.KEYCODE_DPAD_RIGHT -> {
-                    menuColumn = if (code == AndroidKey.KEYCODE_DPAD_LEFT) 0 else 1
-                    menuRow = if (menuColumn == 0) {
-                        state.audioTracks.indexOfFirst { it.index == state.selectedAudio }.coerceAtLeast(0)
-                    } else {
-                        subtitleOptions.indexOfFirst { it?.index == state.selectedSubtitle }.coerceAtLeast(0)
-                    }
-                }
+                AndroidKey.KEYCODE_DPAD_LEFT -> showMenuColumn(0)
+                AndroidKey.KEYCODE_DPAD_RIGHT -> showMenuColumn(1)
                 else -> {
                     if (menuColumn == 0) state.audioTracks.getOrNull(menuRow)?.let { vm.selectAudio(it.index) }
                     else if (menuRow in subtitleOptions.indices) vm.selectSubtitle(subtitleOptions[menuRow]?.index)
@@ -377,11 +392,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 focus == PlayerFocus.PILL && state.segment is SegmentUi.SkipButton -> vm.skipSegment()
                 focus == PlayerFocus.PILL && state.segment is SegmentUi.NextUp -> vm.playNext()
                 scrubTarget != null -> commitScrub()
-                onButtons && focus == PlayerFocus.AUDIO_SUBS -> {
-                    menuOpen = true
-                    menuColumn = 0
-                    menuRow = state.audioTracks.indexOfFirst { it.index == state.selectedAudio }.coerceAtLeast(0)
-                }
+                onButtons && focus == PlayerFocus.AUDIO_SUBS -> showMenuColumn(0)
                 onButtons && focus == PlayerFocus.NEXT_EPISODE -> vm.playNext()
                 onButtons && focus == PlayerFocus.EPISODES -> {
                     vm.openEpisodes()
@@ -459,7 +470,7 @@ private const val OVERLAY_HIDE_MS = 5_000L
 private val HANDLED_KEYS = setOf(
     AndroidKey.KEYCODE_DPAD_LEFT, AndroidKey.KEYCODE_DPAD_RIGHT, AndroidKey.KEYCODE_DPAD_UP, AndroidKey.KEYCODE_DPAD_DOWN,
     AndroidKey.KEYCODE_DPAD_CENTER, AndroidKey.KEYCODE_ENTER, AndroidKey.KEYCODE_NUMPAD_ENTER, AndroidKey.KEYCODE_BACK,
-    AndroidKey.KEYCODE_INFO,
+    AndroidKey.KEYCODE_INFO, AndroidKey.KEYCODE_CAPTIONS,
 )
 
 /**
