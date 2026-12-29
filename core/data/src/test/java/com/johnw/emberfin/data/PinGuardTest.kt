@@ -73,4 +73,12 @@ class PinGuardTest {
         assertEquals("1 min", PinGuard.describe(60_000))
         assertEquals("4 min 10 s", PinGuard.describe(250_000))
     }
+
+    @Test fun `no PIN opens an unreadable lock until a new one is set`() {
+        assertTrue(ProfileLock.Unreadable.hasPin)
+        assertTrue(PinGuard.attempt(ProfileLock.Unreadable, "1234", t0) is PinGuard.Outcome.Wrong)
+        val renewed = ProfileLock.Unreadable.withPin("1234")
+        assertTrue(renewed.checkPin("1234"))
+        assertEquals(ProfileLock(), ProfileLock.Unreadable.withPin(null))
+    }
 }

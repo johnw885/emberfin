@@ -19,14 +19,25 @@ data class ProfileLock(
     val failedAttempts: Int = 0,
     /** Wall-clock ms until which the PIN pad refuses tries; 0 = not locked. */
     val lockedUntil: Long = 0,
+    /**
+     * The saved lock couldn't be read, so there may have been a PIN: the profile counts as locked
+     * and no PIN opens it. Signing in to the profile again clears this (see [AccountStore.upsertAndActivate]).
+     */
+    val unreadable: Boolean = false,
 ) {
-    val hasPin: Boolean get() = pinHash != null && pinSalt != null
+    val hasPin: Boolean get() = unreadable || (pinHash != null && pinSalt != null)
 
-    fun checkPin(pin: String): Boolean = hasPin && Pin.hash(pin, pinSalt!!) == pinHash
+    fun checkPin(pin: String): Boolean = !unreadable && hasPin && Pin.hash(pin, pinSalt!!) == pinHash
 
     fun withPin(pin: String?): ProfileLock =
-        if (pin == null) copy(pinHash = null, pinSalt = null, failedAttempts = 0, lockedUntil = 0)
-        else Pin.newSalt().let { salt -> copy(pinHash = Pin.hash(pin, salt), pinSalt = salt, failedAttempts = 0, lockedUntil = 0) }
+        if (pin == null) copy(pinHash = null, pinSalt = null, failedAttempts = 0, lockedUntil = 0, unreadable = false)
+        else Pin.newSalt().let { salt ->
+            copy(pinHash = Pin.hash(pin, salt), pinSalt = salt, failedAttempts = 0, lockedUntil = 0, unreadable = false)
+        }
+
+    companion object {
+        val Unreadable = ProfileLock(unreadable = true)
+    }
 }
 
 /**
