@@ -1,11 +1,13 @@
 package com.johnw.emberfin
 
+import android.content.Context
 import com.johnw.emberfin.browse.PreviewPlayer
 import com.johnw.emberfin.data.AccountStore
 import com.johnw.emberfin.data.ApiHealth
 import com.johnw.emberfin.data.AuthRepository
 import com.johnw.emberfin.data.JellyfinClientFactory
 import com.johnw.emberfin.data.LibraryRepository
+import com.johnw.emberfin.data.LocalNetwork
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.ServerRepository
 import com.johnw.emberfin.data.SessionManager
@@ -16,6 +18,8 @@ import com.johnw.emberfin.data.db.RoomRowCache
 import com.johnw.emberfin.details.DetailsViewModel
 import com.johnw.emberfin.details.PersonViewModel
 import com.johnw.emberfin.details.ThemeMusic
+import com.johnw.emberfin.diagnostics.DiagnosticsViewModel
+import com.johnw.emberfin.diagnostics.PlaybackErrorLog
 import com.johnw.emberfin.home.HomeViewModel
 import com.johnw.emberfin.library.GridKind
 import com.johnw.emberfin.library.GridViewModel
@@ -33,6 +37,7 @@ import com.johnw.emberfin.shell.Tab
 import com.johnw.emberfin.watchnext.WatchNext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
+import java.io.File
 
 /**
  * Koin wiring. Singletons for the data layer; ViewModels for screens behind sign-in take the
@@ -40,7 +45,7 @@ import org.koin.dsl.module
  */
 fun appModule(app: EmberfinApp) = module {
     single { app.appScope }
-    single { ApiHealth() }
+    single { get<Context>().let { context -> ApiHealth(localNetworkMissing = { LocalNetwork.isMissing(context) }) } }
     single { SessionStore(get()) }
     single { AccountStore(get()) }
     // Created at start, so the settings file is read in the background straight away.
@@ -66,12 +71,13 @@ fun appModule(app: EmberfinApp) = module {
     single<RowCache> { RoomRowCache(get<EmberfinDatabase>().screenCache()) }
     single { PreviewPlayer(get()) }
     single { SeriesTracks(get<EmberfinDatabase>().seriesTracks()) }
+    single { PlaybackErrorLog(File(get<Context>().noBackupFilesDir, PlaybackErrorLog.FILE_NAME)) }
     single { RemoteControl(get(), get(), get()) }
     single(createdAtStart = true) { WatchNext(get(), get(), get(), get(), get(), get()) }
     single { ThemeMusic(get(), get(), get()) }
 
-    viewModel { ProfilesViewModel(get(), get()) }
-    viewModel { AddProfileViewModel(get(), get(), get()) }
+    viewModel { ProfilesViewModel(get(), get(), get(), get()) }
+    viewModel { AddProfileViewModel(get(), get(), get(), get()) }
     viewModel { MainViewModel(get(), get<SessionManager>().require(), get()) }
     viewModel { HomeViewModel(get(), get<SessionManager>().require(), get(), get(), get(), get(), get()) }
     viewModel { (tab: Tab) -> LibraryTabViewModel(get(), get<SessionManager>().require(), get(), get(), tab) }
@@ -79,5 +85,6 @@ fun appModule(app: EmberfinApp) = module {
     viewModel { (itemId: String) -> DetailsViewModel(get(), get<SessionManager>().require(), get(), itemId) }
     viewModel { (personId: String) -> PersonViewModel(get(), get<SessionManager>().require(), personId) }
     viewModel { SearchViewModel(get(), get<SessionManager>().require()) }
-    viewModel { SettingsViewModel(get(), get(), get(), get<SessionManager>().require()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get<SessionManager>().require(), get(), get()) }
+    viewModel { DiagnosticsViewModel(get(), get<SessionManager>().require(), get(), get(), get()) }
 }

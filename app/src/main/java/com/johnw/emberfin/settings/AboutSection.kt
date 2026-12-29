@@ -34,7 +34,7 @@ object AboutFormat {
 
 /**
  * Settings → About: the server's name and version (never its address, so the screen is safe to
- * screenshot), the app's version and build, "Clear image cache" and the licences. [ask] opens a
+ * screenshot), the app's version and build, "Clear image cache", Diagnostics and the licences. [ask] opens a
  * choice dialog: title, options, selected index, then what to do with the pick.
  */
 fun LazyListScope.aboutSection(
@@ -69,6 +69,7 @@ fun LazyListScope.aboutSection(
             }
         }
     }
+    item { SettingRow("Diagnostics", value = null, hint = "Device details and recent playback errors for a bug report", onClick = nav::diagnostics) }
     item { SettingRow("Open-source licences", value = null, onClick = nav::licenses) }
 }
 

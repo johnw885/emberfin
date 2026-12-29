@@ -11,6 +11,8 @@ import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import com.johnw.emberfin.EmberfinApp
 import com.johnw.emberfin.data.isUnreachable
 import com.johnw.emberfin.data.runCatchingCancellable
+import com.johnw.emberfin.diagnostics.ErrorOutcome
+import com.johnw.emberfin.diagnostics.PlaybackErrorRecord
 import com.johnw.emberfin.playback.AndroidDeviceCapabilities
 import com.johnw.emberfin.playback.AudioPlaybackMode
 import com.johnw.emberfin.playback.AudioTrackPolicy
@@ -279,6 +281,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Can't play $itemId", e)
+                logError(PlaybackErrorRecord.LOAD_FAILED, e, plan = null, ErrorOutcome.SHOWN)
                 _state.update { it.copy(loading = false, error = errorMessage(e), segment = SegmentUi.None) }
             }
         }
@@ -578,6 +581,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                logError(PlaybackErrorRecord.LOAD_FAILED, e, current, ErrorOutcome.SHOWN)
                 _state.update {
                     it.copy(
                         selectedAudio = prevAudio,
@@ -592,6 +596,21 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         }
     }
 
+    /** Keeps an error for Settings → About → Diagnostics (see [PlaybackErrorRecord] for what's left out). */
+    private fun logError(
+        code: String,
+        error: Throwable,
+        plan: StreamPlan?,
+        outcome: ErrorOutcome,
+        nextTier: PlaybackTier? = null,
+        nextContainer: String? = null,
+    ) {
+        val record = PlaybackErrorRecord.of(
+            System.currentTimeMillis(), code, error, plan, controller.audioIndex, outcome, nextTier, nextContainer,
+        )
+        app.appScope.launch(Dispatchers.IO) { app.playbackErrors.add(record) }
+    }
+
     override fun onFatalError(error: Media3Error, plan: StreamPlan, positionMs: Long) {
         Log.w(TAG, "Player error ${error.errorCodeName} at ${plan.tier} (${plan.hlsContainer})", error)
         if (!streamIsCurrent(plan)) return
@@ -600,6 +619,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         val durationMs = controller.player.duration.takeIf { it > 0 } ?: ((plan.runTimeTicks ?: 0L) / 10_000)
         if (FallbackPolicy.isNearEnd(positionMs, durationMs)) {
             Log.w(TAG, "Error ${positionMs}ms into ${durationMs}ms: treated as the end")
+            logError(error.errorCodeName, error, plan, ErrorOutcome.TREATED_AS_END)
             controller.treatErrorAsEnd()
             onEnded()
             return
@@ -607,6 +627,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         // The TV refused a codec that manual mode forced through: same stream, decoded instead.
         if (!fallbackInProgress) {
             controller.decodeFailedPassthrough(error)?.let { decoding ->
+                logError(error.errorCodeName, error, plan, ErrorOutcome.AUDIO_DECODED)
                 audioSettings = decoding
                 refreshSessionPolicy()
                 fallbackInProgress = true
@@ -617,6 +638,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         val currentContainer = plan.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER
         val step = FallbackPolicy.onError(error.errorCode, plan.tier, currentContainer)
         if (step == null || fallbackInProgress) {
+            logError(error.errorCodeName, error, plan, ErrorOutcome.SHOWN)
             val text = PlayerErrorText.of(
                 errorCode = error.errorCode,
                 codeName = error.errorCodeName,
@@ -628,6 +650,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             return
         }
         fallbackInProgress = true
+        logError(error.errorCodeName, error, plan, ErrorOutcome.RETRIED, step.tier, step.hlsContainer)
         val notice = if (step.tier == plan.tier && step.hlsContainer != plan.hlsContainer) {
             "Switched stream format"
         } else {
@@ -684,7 +707,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         }
 
         @OptIn(UnstableApi::class)
-        private fun isFfmpegLibraryAvailable(): Boolean = runCatching { FfmpegLibrary.isAvailable() }.getOrDefault(false)
+        internal fun isFfmpegLibraryAvailable(): Boolean = runCatching { FfmpegLibrary.isAvailable() }.getOrDefault(false)
 
         internal fun audioPlaybackTag(mode: AudioPlaybackMode): String = when (mode) {
             AudioPlaybackMode.DIRECT -> "Direct"

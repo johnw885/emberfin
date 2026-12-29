@@ -56,6 +56,14 @@ class AccountStore(context: Context) {
         store.edit { it[KEY_LAST_SERVER] = url }
     }
 
+    /** Points every profile on [serverId] to [newUrl], which also becomes the last-used server. */
+    suspend fun updateServerUrl(serverId: String, newUrl: String) {
+        store.edit { p ->
+            p[KEY_ACCOUNTS] = encode(withServerUrl(decode(p[KEY_ACCOUNTS]), serverId, newUrl))
+            p[KEY_LAST_SERVER] = newUrl
+        }
+    }
+
     /** Kids mode and PIN per profile key (see [ProfileLock]). */
     val locks: Flow<Map<String, ProfileLock>> = store.data.map { decodeLocks(it[KEY_LOCKS]) }
 
@@ -84,5 +92,8 @@ class AccountStore(context: Context) {
         private val KEY_ACTIVE = stringPreferencesKey("active")
         private val KEY_LAST_SERVER = stringPreferencesKey("last_server")
         private val KEY_LOCKS = stringPreferencesKey("profile_locks")
+
+        internal fun withServerUrl(accounts: List<Account>, serverId: String, newUrl: String): List<Account> =
+            accounts.map { if (it.serverId == serverId) it.copy(serverUrl = newUrl) else it }
     }
 }

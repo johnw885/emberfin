@@ -51,8 +51,11 @@ build it yourself and sideload it.
   when watched state changes elsewhere.
 - **Settings**: streaming quality cap, audio output mode and passthrough codecs, on-TV FFmpeg audio
   decoding, Atmos preference, frame-rate matching, what to do at intros, recaps, previews,
-  commercials and credits, autoplay, subtitle size and background, profiles and sign-out, and
-  open-source licences.
+  commercials and credits, autoplay, subtitle size and background, profiles and sign-out,
+  changing a server's address without signing in again, diagnostics and open-source licences.
+- **Diagnostics** (Settings → About): device, audio, video and recent-error details for a bug report,
+  with a QR code that opens the bug form filled in on your phone. It contains no addresses, names or
+  titles, and the app sends nothing itself.
 - Copes with a server that goes away (a retry banner while cached rows stay usable) and with a sign-in
   the server revoked (back to the sign-in screen).
 - No analytics, no Google Play Services, no tracking: the app only talks to your own server.

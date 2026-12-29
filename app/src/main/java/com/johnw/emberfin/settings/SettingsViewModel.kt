@@ -5,13 +5,17 @@ import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.BuildConfig
 import com.johnw.emberfin.data.Account
 import com.johnw.emberfin.data.ActiveSession
+import com.johnw.emberfin.data.ApiHealth
 import com.johnw.emberfin.data.AuthRepository
+import com.johnw.emberfin.data.ServerRepository
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.playback.AudioOutputMode
 import com.johnw.emberfin.playback.FrameRateMode
 import com.johnw.emberfin.playback.PassthroughCodecs
 import com.johnw.emberfin.playback.PlaybackSettings
 import com.johnw.emberfin.playback.SegmentAction
+import com.johnw.emberfin.profiles.ConnectError
+import com.johnw.emberfin.profiles.changeServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -101,6 +105,8 @@ class SettingsViewModel(
     private val sessions: SessionManager,
     private val auth: AuthRepository,
     val session: ActiveSession,
+    private val servers: ServerRepository,
+    private val health: ApiHealth,
 ) : ViewModel() {
     val account: Account = session.account
     /** This TV's settings plus [account]'s own. */
@@ -128,6 +134,9 @@ class SettingsViewModel(
 
     /** Approves another device's Quick Connect code as this profile. Null when approved, else the error to show. */
     suspend fun approveQuickConnect(code: String): String? = auth.authorizeQuickConnect(session, code)?.message
+
+    /** Moves this profile's server to a new address. Null when done (then go to Home), else what went wrong. */
+    suspend fun changeServer(address: String): ConnectError? = changeServer(sessions, servers, health, account, address)
 
     /** Signs this profile out. Returns whether other profiles remain on the device. */
     suspend fun signOut(): Boolean {

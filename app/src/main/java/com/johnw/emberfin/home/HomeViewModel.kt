@@ -9,6 +9,7 @@ import com.johnw.emberfin.browse.RowUi
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.CachedRow
 import com.johnw.emberfin.data.CachedScreen
+import com.johnw.emberfin.data.ConnectionProblem
 import com.johnw.emberfin.data.DailyPicks
 import com.johnw.emberfin.data.Season
 import com.johnw.emberfin.data.Seasons
@@ -272,6 +273,11 @@ class HomeViewModel(
 }
 
 /** The message a screen shows when its first load fails. */
-fun loadError(what: String, e: Exception): String =
-    if (e.isUnreachable()) "Can't reach the server, so $what can't load right now."
-    else "Couldn't load $what (${e.message ?: e.javaClass.simpleName})."
+fun loadError(what: String, e: Exception): String = when (val problem = ConnectionProblem.of(e)) {
+    ConnectionProblem.UNKNOWN ->
+        if (e.isUnreachable()) "Can't reach the server, so $what can't load right now."
+        else "Couldn't load $what (${e.message ?: e.javaClass.simpleName})."
+    // The profile's server is a Jellyfin server, so something else answered (or this app misread it).
+    ConnectionProblem.NOT_JELLYFIN -> "Couldn't load $what: the answer didn't look like Jellyfin's. Is a proxy's sign-in page in the way?"
+    else -> "Couldn't load $what. ${problem.message}"
+}

@@ -5,7 +5,9 @@ everyone time.
 
 ## Reporting bugs and asking for features
 
-Use the issue templates. For playback problems, include the device, the Jellyfin server version and
+Use the issue templates. The quickest way to a bug report is Settings → About → Diagnostics on the TV:
+scan its QR code with a phone and the form opens with the versions, device and recent errors filled
+in. For playback problems, include the device, the Jellyfin server version and
 the file's codecs (video, HDR type, audio) from Jellyfin's media info. **Never post your server
 address, access tokens, user ids or screenshots of your own library**; describe the file instead.
 

@@ -5,6 +5,7 @@ import com.johnw.emberfin.data.db.SeriesTracksKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -135,6 +136,28 @@ class SessionManager(
         store.upsertAndActivate(account)
         health.setActiveServer(account.serverUrl)
         _current.value = ActiveSession(account, factory.create(account.serverUrl, account.accessToken))
+    }
+
+    /**
+     * Moves [account]'s server to the address typed in [input], for every profile saved on it, and
+     * opens [account] there. The address must lead to the same server and accept the saved sign-in
+     * (see [ServerAddressChange]); otherwise nothing changes. Settings, PINs and track choices are
+     * stored by server and user id, so they stay.
+     */
+    suspend fun changeServerAddress(account: Account, input: String, servers: ServerRepository): Result<Unit> = runCatchingCancellable {
+        ServerAddressChange(
+            check = { servers.check(it).getOrThrow() },
+            currentUserId = { moved ->
+                withContext(Dispatchers.IO) { factory.create(moved.serverUrl, moved.accessToken).userApi.getCurrentUser().content.id.toString() }
+            },
+            save = { serverId, url ->
+                // Closing the dialog now must not leave the new address saved and the old one in use.
+                withContext(NonCancellable) {
+                    store.updateServerUrl(serverId, url)
+                    activate(account.copy(serverUrl = url))
+                }
+            },
+        ).run(account, input)
     }
 
     /** Signs a profile out on this device (and tells the server to end its session, best effort). */

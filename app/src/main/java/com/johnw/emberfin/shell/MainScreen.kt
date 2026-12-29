@@ -4,11 +4,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.mutableIntStateOf
@@ -20,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.johnw.emberfin.data.ApiHealth
+import com.johnw.emberfin.data.ConnectionProblem
+import com.johnw.emberfin.profiles.rememberLocalNetworkFix
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinType
@@ -244,7 +248,8 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
             modifier = Modifier.onFocusChanged { navFocused.value = it.hasFocus },
         )
         if (unreachable) {
-            OfflineBanner(vm.session.account.serverName, onRetry = bumpReload, modifier = Modifier.align(Alignment.BottomCenter))
+            val problem by health.lastProblem.collectAsStateWithLifecycle()
+            OfflineBanner(vm.session.account.serverName, problem, onRetry = bumpReload, modifier = Modifier.align(Alignment.BottomCenter))
         }
     }
     // Nothing focusable yet (still loading, or an empty tab): park focus on the nav.
@@ -331,9 +336,9 @@ private class LoadedRef {
     var current: UserDataVersion.Loaded? = null
 }
 
-/** "Can't reach the server" with a Retry button; the rows already on screen (or cached) stay usable. */
+/** "Can't reach the server" and why, with a Retry (or "Allow access") button; the rows already on screen (or cached) stay usable. */
 @Composable
-private fun OfflineBanner(server: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+private fun OfflineBanner(server: String, problem: ConnectionProblem?, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier
             .padding(bottom = 28.dp)
@@ -343,9 +348,18 @@ private fun OfflineBanner(server: String, onRetry: () -> Unit, modifier: Modifie
     ) {
         Box(Modifier.size(8.dp).background(Emberfin.colors.error, CircleShape))
         Spacer(Modifier.width(10.dp))
-        Text("Can't reach $server. Showing what's saved; retrying…", style = EmberfinType.bodyStrong, color = Emberfin.colors.onBackground)
+        Column(Modifier.widthIn(max = 640.dp)) {
+            Text("Can't reach $server. Showing what's saved; retrying…", style = EmberfinType.bodyStrong, color = Emberfin.colors.onBackground)
+            if (problem != null && problem != ConnectionProblem.UNKNOWN) {
+                Text(problem.message, style = EmberfinType.meta, color = Emberfin.colors.muted)
+            }
+        }
         Spacer(Modifier.width(14.dp))
-        ActionButton("Retry", onClick = onRetry)
+        if (problem == ConnectionProblem.LOCAL_NETWORK_NOT_ALLOWED) {
+            ActionButton("Allow access", onClick = rememberLocalNetworkFix(onAllowed = onRetry))
+        } else {
+            ActionButton("Retry", onClick = onRetry)
+        }
     }
 }
 

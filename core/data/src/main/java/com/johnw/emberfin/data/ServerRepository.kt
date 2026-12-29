@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.extensions.systemApi
 import org.jellyfin.sdk.api.client.extensions.userApi
 import org.jellyfin.sdk.discovery.RecommendedServerInfoScore
+import org.jellyfin.sdk.discovery.RecommendedServerIssue
 import org.jellyfin.sdk.model.api.PublicSystemInfo
 import org.jellyfin.sdk.model.api.ServerDiscoveryInfo
 import org.jellyfin.sdk.model.api.UserDto
@@ -26,11 +27,15 @@ class ServerRepository(private val factory: JellyfinClientFactory) {
             val query = if (hasScheme(input.trim())) typed else typed.removePrefix("http://")
             val found = factory.jellyfin.discovery.getRecommendedServers(query, RecommendedServerInfoScore.BAD)
             val best = pickBest(found.map { Candidate(it.address, it.score, it.responseTime, it.systemInfo.getOrNull()) })
-                ?: throw ServerNotFoundException(found.firstOrNull()?.firstIssueOrNull()?.toString())
+                ?: throw ServerNotFoundException(ConnectionProblem.mostUseful(found.flatMap { it.issues }.mapNotNull(ConnectionProblem::of)))
             val info = best.info!!
             val url = best.address.trimEnd('/')
             val version = info.version.orEmpty()
-            if (!ServerVersions.isSupported(version)) throw UnsupportedServerException(version)
+            if (!ServerVersions.isSupported(version)) {
+                // Another product's version number says nothing about Jellyfin's.
+                val foreign = found.any { it.address == best.address && it.issues.any { i -> i is RecommendedServerIssue.InvalidProductName } }
+                throw if (foreign) ServerNotFoundException(ConnectionProblem.NOT_JELLYFIN) else UnsupportedServerException(version)
+            }
             ServerInfo(url = url, id = info.id ?: url, name = info.serverName ?: "Jellyfin", version = info.version ?: "?")
         }
     }
@@ -66,8 +71,7 @@ class ServerRepository(private val factory: JellyfinClientFactory) {
     }
 }
 
-class ServerNotFoundException(issue: String?) :
-    Exception(if (issue != null) "no Jellyfin server answered ($issue)" else "no Jellyfin server answered")
+class ServerNotFoundException(val problem: ConnectionProblem) : Exception("no Jellyfin server answered ($problem)")
 
 class UnsupportedServerException(val version: String) :
     Exception("this server runs Jellyfin $version; Emberfin needs ${ServerVersions.MINIMUM} or newer")
