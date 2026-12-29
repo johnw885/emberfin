@@ -104,6 +104,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
     var overlay by remember { mutableStateOf(true) }
     var lastInput by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var focus by remember { mutableStateOf(PlayerFocus.SEEK_BAR) }
+    var nextUp by remember { mutableStateOf(NextUpChoice.PLAY_NEXT) }
     var scrubTarget by remember { mutableStateOf<Long?>(null) }
     var scrubTick by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -167,14 +168,15 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         }
     }
 
-    // The skip pill / next-up card takes focus when it appears, unless the user is scrubbing, in
-    // the menus or on a button; then it does once they're done. Keyed on which card it is, not on
+    // The skip button / next-up buttons take focus when they appear, unless the user is scrubbing, in
+    // the menus or on a button; then it does once they're done. Keyed on which of them it is, not on
     // the countdown, or every tick would take the focus back.
     val pill: Any? = when (val s = state.segment) {
         is SegmentUi.SkipButton -> s.segment
         is SegmentUi.NextUp -> SegmentUi.NextUp::class
         SegmentUi.Credits, SegmentUi.None -> null
     }
+    LaunchedEffect(pill, state.loading) { nextUp = NextUpChoice.PLAY_NEXT }
     LaunchedEffect(pill, menuOpen) {
         if (pill != null && scrubTarget == null && !menuOpen && !(overlay && focus != PlayerFocus.SEEK_BAR)) focus = PlayerFocus.PILL
         if (pill == null && focus == PlayerFocus.PILL) focus = PlayerFocus.SEEK_BAR
@@ -199,7 +201,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         episodeFocus = list.indexOfFirst { it.current }.coerceAtLeast(0)
     }
     LaunchedEffect(episodes == null) { if (episodes != null) episodesRow = EpisodesRow.EPISODES }
-    // Over the credits "Watch credits" starts focused, so a stray OK goes back to the film.
+    // Over the credits "Watch Credits" starts focused, so a stray OK goes back to the film.
     LaunchedEffect(state.postPlay?.ended, state.postPlay == null) { postFocus = if (state.postPlay?.ended == false) WATCH_CREDITS else 0 }
     LaunchedEffect(state.stillWatching) { promptFocus = 0 }
     // Clear any in-flight OK long-press state whenever a modal opens (B14).
@@ -392,6 +394,18 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             return true
         }
 
+        val onNextUp = focus == PlayerFocus.PILL && state.segment is SegmentUi.NextUp
+        if (onNextUp && onNextUpKey(
+                code, nextUp,
+                onMove = { nextUp = it },
+                onWatchCredits = {
+                    vm.dismissSegment()
+                    focus = PlayerFocus.SEEK_BAR
+                },
+                onPlayNext = vm::playNext,
+            )
+        ) return true
+
         val buttons = buildList {
             if (state.isEpisode) add(PlayerFocus.EPISODES)
             add(PlayerFocus.AUDIO_SUBS)
@@ -410,7 +424,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 }
             }
             AndroidKey.KEYCODE_DPAD_UP -> {
-                // Bottom to top: the buttons, the seek bar, the skip pill or next-up card.
+                // Bottom to top: the buttons, the seek bar, the skip or next-up buttons.
                 val toPill = pill != null && (focus == PlayerFocus.PILL || (overlay && focus == PlayerFocus.SEEK_BAR))
                 focus = if (toPill) PlayerFocus.PILL else PlayerFocus.SEEK_BAR
                 showOverlay()
@@ -422,7 +436,6 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             }
             else -> when { // OK / Enter
                 focus == PlayerFocus.PILL && state.segment is SegmentUi.SkipButton -> vm.skipSegment()
-                focus == PlayerFocus.PILL && state.segment is SegmentUi.NextUp -> vm.playNext()
                 scrubTarget != null -> commitScrub()
                 onButtons && focus == PlayerFocus.AUDIO_SUBS -> showMenuColumn(0)
                 onButtons && focus == PlayerFocus.NEXT_EPISODE -> vm.playNext()
@@ -454,6 +467,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         VideoSurface(vm.controller, aspect, firstFrame, mini = post != null && !post.ended)
         val prompt = state.stillWatching
         val overlayVisible = (overlay || !playing) && !state.loading && state.error == null && panel == null && post == null && prompt == null
+        if (overlayVisible) PlayerScrims()
         // Subtitles would draw through the panels, so they pause while one is up.
         if (panel == null && post == null && prompt == null) {
             SubtitleLayer(
@@ -481,9 +495,9 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         }
         // A notice takes the clock's corner.
         if (overlayVisible && state.notice == null) PlayerClock()
-        // Not over the error panel: a next-up card there would sit frozen (the countdown runs on playback position).
+        // Not over the error panel: next-up buttons there would sit frozen (the countdown runs on playback position).
         if (panel == null && post == null && prompt == null && state.error == null) {
-            SegmentPills(state, focused = focus == PlayerFocus.PILL, overlayVisible = overlayVisible)
+            SegmentPills(state, focused = focus == PlayerFocus.PILL, nextUp = nextUp, overlayVisible = overlayVisible)
         }
         panel?.let { EpisodesPanelView(it, episodesRow, episodeFocus) }
         post?.let { PostPlayView(it, postFocus) }
@@ -496,7 +510,6 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
     }
 }
 
-private val OK_KEYS = setOf(AndroidKey.KEYCODE_DPAD_CENTER, AndroidKey.KEYCODE_ENTER, AndroidKey.KEYCODE_NUMPAD_ENTER)
 private const val SCRUB_COMMIT_MS = 800L
 private const val OVERLAY_HIDE_MS = 5_000L
 

@@ -1,8 +1,10 @@
 package com.johnw.emberfin
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.input.TextFieldState
@@ -17,12 +19,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -46,6 +53,11 @@ import com.johnw.emberfin.diagnostics.REPORT_TAG
 import com.johnw.emberfin.library.GridContent
 import com.johnw.emberfin.library.GridKind
 import com.johnw.emberfin.library.SimpleGridState
+import com.johnw.emberfin.playback.SegmentUi
+import com.johnw.emberfin.player.NextUpChoice
+import com.johnw.emberfin.player.PlayerUiState
+import com.johnw.emberfin.player.SegmentPills
+import com.johnw.emberfin.player.onNextUpKey
 import com.johnw.emberfin.profiles.PinPad
 import com.johnw.emberfin.profiles.TvTextField
 import com.johnw.emberfin.shell.Tab
@@ -283,5 +295,49 @@ class DpadTest {
         rule.waitForIdle()
         rule.onNodeWithTag("pass").assertIsFocused().performImeAction()
         assertEquals("me/pw", submitted)
+    }
+
+    /** The player's next-up buttons, on one focus target like in the player: "Next Episode" first, Left for the credits. */
+    @Test fun nextUpButtonsMoveWithLeftAndRight() {
+        val done = mutableListOf<String>()
+        val player = FocusRequester()
+        show {
+            var choice by remember { mutableStateOf(NextUpChoice.PLAY_NEXT) }
+            Box(
+                Modifier.fillMaxSize().focusRequester(player).focusable().onKeyEvent {
+                    it.type == KeyEventType.KeyDown && onNextUpKey(
+                        it.nativeKeyEvent.keyCode, choice,
+                        onMove = { to -> choice = to }, onWatchCredits = { done += "credits" }, onPlayNext = { done += "next" },
+                    )
+                },
+            ) {
+                SegmentPills(PlayerUiState(segment = SegmentUi.NextUp(6_000, 10_000)), focused = true, nextUp = choice, overlayVisible = false)
+            }
+        }
+        rule.runOnIdle { player.requestFocus() }
+        node("Next Episode").assertIsDisplayed().assertIsSelected()
+        node("Watch Credits").assertIsDisplayed().assertIsNotSelected()
+        press(Key.DirectionCenter)
+        press(Key.DirectionLeft)
+        node("Watch Credits").assertIsSelected()
+        node("Next Episode").assertIsNotSelected()
+        press(Key.DirectionCenter)
+        press(Key.DirectionRight)
+        node("Next Episode").assertIsSelected()
+        assertEquals(listOf("next", "credits"), done)
+    }
+
+    /** A film with autoplay off: its own label, no countdown, and nothing selected while the D-pad is elsewhere. */
+    @Test fun nextUpButtonsForAFilmWithoutFocus() {
+        show {
+            Box(Modifier.fillMaxSize()) {
+                SegmentPills(
+                    PlayerUiState(segment = SegmentUi.NextUp(null, 10_000), nextIsEpisode = false),
+                    focused = false, nextUp = NextUpChoice.PLAY_NEXT, overlayVisible = true,
+                )
+            }
+        }
+        node("Next Film").assertIsDisplayed().assertIsNotSelected()
+        node("Watch Credits").assertIsNotSelected()
     }
 }
