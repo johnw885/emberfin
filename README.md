@@ -5,6 +5,8 @@
 A big-screen, streaming-service-style client for [Jellyfin](https://jellyfin.org) on Android TV and
 Google TV, built with Kotlin, Compose for TV and Media3 ExoPlayer.
 
+It plays movies, TV shows and home videos. Live TV, DVR and music aren't supported yet.
+
 Emberfin is an independent project. It is not affiliated with or endorsed by the Jellyfin project.
 
 **Status:** MVP. Tested daily on a Google TV Streamer (4K) against Jellyfin 12.4. Not on Google Play yet;
@@ -14,10 +16,14 @@ build it yourself and sideload it.
 
 - **Sign in** with Quick Connect or username and password; several profiles per TV ("Who's watching?").
 - **Home**: a billboard with slow backdrop motion, Continue Watching, Next Up, Recently Added per
-  library, genre rows and My List. Rows show from a local cache first, then refresh.
+  library, genre rows and My List. Rows show from a local cache first, then refresh. Each profile can
+  hide rows and change their order (Settings → Home rows).
+- **Spoiler-free mode** (per profile, off by default): the picture and synopsis of an episode stay
+  hidden until it's started or watched.
 - **Shows and Movies** tabs with genre rows and an "All" grid (sort, unwatched and genre filters),
   plus a Home Videos grid.
-- **Details** pages with seasons and episodes, More Like This, cast and filmographies.
+- **Details** pages with seasons and episodes, More Like This, cast and filmographies, and **Shuffle**
+  for series, collections and playlists.
 - **Search** with an A–Z on-screen keyboard or your remote's microphone, with recently added titles as
   suggestions.
 - **Player** built for the living room:
@@ -35,12 +41,15 @@ build it yourself and sideload it.
     Four Audio Output modes (*Automatic*, *Optical / ARC*, *Decode on TV*, *Manual passthrough*)
     let you match any TV, soundbar or receiver, and the audio menu labels each track *Direct*,
     *Decode on TV* or *Server transcode*;
+  - version and quality choice while you watch, chapters, and picture size (Fit, Fill or Zoom);
   - trickplay thumbnails while scrubbing, Skip Intro/Recap buttons and a next-episode countdown from
     Jellyfin's media segments;
   - an Episodes panel inside the player, "More like this" over a movie's credits and after the end,
     and "Are you still watching?" after three episodes or two hours without a key press;
   - each series remembers the audio and subtitle choice you made in any of its episodes;
-  - subtitles (SRT, ASS/SSA, PGS, VobSub, WebVTT) in an adjustable caption style;
+  - subtitles (SRT, ASS/SSA, PGS, VobSub, WebVTT) in an adjustable caption style, or styled ASS
+    subtitles burned in by the server with their original look;
+  - audio delay and subtitle timing, to put sound and subtitles back in sync;
   - frame-rate matching (off, seamless only, or always; "always" waits for the TV to finish
     switching before playback starts);
   - resume points and playback progress reported to the server, and remote play/pause through a
@@ -51,7 +60,8 @@ build it yourself and sideload it.
   when watched state changes elsewhere.
 - **Settings**: streaming quality cap, audio output mode and passthrough codecs, on-TV FFmpeg audio
   decoding, Atmos preference, frame-rate matching, what to do at intros, recaps, previews,
-  commercials and credits, autoplay, subtitle size and background, profiles and sign-out,
+  commercials and credits, autoplay, subtitle size and background, Home rows,
+  spoiler-free mode, profiles and sign-out,
   changing a server's address without signing in again, diagnostics and open-source licences.
 - **Diagnostics** (Settings → About): device, audio, video and recent-error details for a bug report,
   with a QR code that opens the bug form filled in on your phone. It contains no addresses, names or

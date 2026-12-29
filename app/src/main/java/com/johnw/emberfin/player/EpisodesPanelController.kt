@@ -5,6 +5,7 @@ import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.ui.Art
 import com.johnw.emberfin.ui.ItemFormat
+import com.johnw.emberfin.ui.SpoilerGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,12 +42,14 @@ data class EpisodesPanel(
 
 /**
  * The player's Episodes panel for the episode that's playing ([current]): its seasons, one
- * season's episodes at a time (kept until [forget]), and which one is open.
+ * season's episodes at a time (kept until [forget]), and which one is open. [spoilers] hides the
+ * still and synopsis of episodes not started yet; the one playing always shows.
  */
 class EpisodesPanelController(
     private val library: LibraryRepository,
     private val session: ActiveSession,
     private val scope: CoroutineScope,
+    private val spoilers: SpoilerGuard = SpoilerGuard(),
     private val current: () -> BaseItemDto?,
 ) {
     private val _panel = MutableStateFlow<EpisodesPanel?>(null)
@@ -96,19 +99,19 @@ class EpisodesPanelController(
                 .getOrDefault(emptyList())
             val panel = _panel.value ?: return@launch
             if (panel.season != index) return@launch
-            _panel.value = panel.copy(episodes = list.map { it.toCard(item.id) }, loading = false)
+            _panel.value = panel.copy(episodes = list.map { it.toCard(item.id, if (it.id == item.id) SpoilerGuard() else spoilers) }, loading = false)
         }
     }
 
-    private fun BaseItemDto.toCard(currentId: UUID) = EpisodeCard(
+    private fun BaseItemDto.toCard(currentId: UUID, spoilers: SpoilerGuard) = EpisodeCard(
         id = id.toString(),
         number = indexNumber?.toString() ?: "",
         title = name.orEmpty(),
-        overview = overview,
+        overview = spoilers.overview(this),
         runtime = ItemFormat.remaining(this) ?: ItemFormat.runtime(runTimeTicks),
         progress = ItemFormat.progress(this),
         played = ItemFormat.played(this),
-        art = ItemFormat.landscape(session.api, this),
+        art = spoilers.landscape(session.api, this),
         current = id == currentId,
     )
 }

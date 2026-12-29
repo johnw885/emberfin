@@ -5,7 +5,9 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.UserItemDataDto
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
+import kotlin.random.Random
 
 class ContainerPlaybackTest {
     private fun item(n: Long, kind: BaseItemKind, played: Boolean = false) = BaseItemDto(
@@ -41,5 +43,27 @@ class ContainerPlaybackTest {
         val unwatched = item(2, BaseItemKind.MOVIE, played = false)
         assertEquals(unwatched, ContainerPlayback.pickTarget(listOf(watched, unwatched)))
         assertEquals(watched, ContainerPlayback.pickTarget(listOf(watched, item(3, BaseItemKind.MOVIE, played = true))))
+    }
+
+    @Test fun shuffleQueueHoldsEveryPlayableItemOnce() {
+        val children = (1L..30L).map { item(it, BaseItemKind.MOVIE) } + item(31, BaseItemKind.SERIES) + item(5, BaseItemKind.MOVIE)
+        val queue = ContainerPlayback.shuffleQueue(children, Random(1))
+        val inOrder = (1L..30L).map { UUID(0L, it).toString() }
+        assertEquals(inOrder, queue.sorted())
+        assertNotEquals(inOrder, queue)
+        assertEquals(emptyList<String>(), ContainerPlayback.shuffleQueue(listOf(item(1, BaseItemKind.SERIES))))
+    }
+
+    @Test fun shuffleIsOfferedOnlyWhenThereIsSomethingToMix() {
+        val movies = listOf(item(1, BaseItemKind.MOVIE), item(2, BaseItemKind.MOVIE))
+        fun state(kind: BaseItemKind, children: List<BaseItemDto> = emptyList(), seasons: List<BaseItemDto> = emptyList()) =
+            DetailsState(title = item(9, kind), children = children, seasons = seasons).canShuffle
+        assertEquals(true, state(BaseItemKind.BOX_SET, movies))
+        assertEquals(true, state(BaseItemKind.PLAYLIST, movies))
+        assertEquals(false, state(BaseItemKind.PLAYLIST, movies.take(1)))
+        assertEquals(false, state(BaseItemKind.BOX_SET, listOf(item(1, BaseItemKind.SERIES), item(2, BaseItemKind.SERIES))))
+        assertEquals(true, state(BaseItemKind.SERIES, seasons = listOf(item(3, BaseItemKind.SEASON).copy(indexNumber = 1))))
+        assertEquals(false, state(BaseItemKind.SERIES, seasons = listOf(item(3, BaseItemKind.SEASON).copy(indexNumber = 0))))
+        assertEquals(false, state(BaseItemKind.MOVIE))
     }
 }

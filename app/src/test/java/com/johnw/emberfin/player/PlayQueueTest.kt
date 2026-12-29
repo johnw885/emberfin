@@ -83,4 +83,21 @@ class PlayQueueTest {
         val q = PlayQueue(emptyList(), a, 90_000)
         assertEquals(a to 90_000L, q.retryTarget(planItemId = null, playerPositionMs = 0))
     }
+
+    @Test fun `a shuffled queue plays in the order given and then ends`() {
+        val q = PlayQueue(listOf(c, a, b), c, shuffled = true)
+        assertEquals(a, q.advanceTo(q.peekNext!!))
+        assertEquals(b, q.advanceTo(q.peekNext!!))
+        // Nothing after the last one, and still shuffled: the player doesn't look up the series' next episode.
+        assertNull(q.peekNext)
+        assertTrue(q.shuffled)
+        assertEquals(a, q.previous())
+    }
+
+    @Test fun `an episode picked by hand ends the shuffle`() {
+        val q = PlayQueue(listOf(c, a), c, shuffled = true)
+        q.replaceWith(d)
+        assertFalse(q.shuffled)
+        assertFalse(PlayQueue(listOf(a, b), a).shuffled)
+    }
 }

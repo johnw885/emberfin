@@ -8,7 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -24,6 +28,7 @@ import com.johnw.emberfin.details.DetailsScreen
 import com.johnw.emberfin.details.PersonScreen
 import com.johnw.emberfin.details.ThemeMusic
 import com.johnw.emberfin.diagnostics.DiagnosticsScreen
+import com.johnw.emberfin.home.HomeRowsScreen
 import com.johnw.emberfin.library.FolderScreen
 import com.johnw.emberfin.player.PlayerArgs
 import com.johnw.emberfin.player.PlayerScreen
@@ -35,11 +40,15 @@ import com.johnw.emberfin.search.DeepLink
 import com.johnw.emberfin.search.SearchScreen
 import com.johnw.emberfin.settings.LicensesScreen
 import com.johnw.emberfin.settings.SettingsScreen
+import com.johnw.emberfin.settings.SettingsStore
 import com.johnw.emberfin.ui.Emberfin
+import com.johnw.emberfin.ui.LocalSpoilerGuard
+import com.johnw.emberfin.ui.SpoilerGuard
 import com.johnw.emberfin.ui.Wordmark
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -55,14 +64,15 @@ class AppNavigator(
     fun details(itemId: String) = nav.navigate(DetailsRoute(itemId))
     fun person(personId: String) = nav.navigate(PersonRoute(personId))
     fun folder(id: String, title: String) = nav.navigate(FolderRoute(id, title))
-    fun play(itemId: String, startMs: Long = PlayerArgs.RESUME, queue: List<String> = emptyList()) {
+    fun play(itemId: String, startMs: Long = PlayerArgs.RESUME, queue: List<String> = emptyList(), shuffle: Boolean = false) {
         // One decoder/audio focus at a time: the billboard's trailer and theme music stop before the player opens.
         preview?.release()
         themeMusic?.stopNow()
-        nav.navigate(PlayerRoute(itemId, startMs, queue))
+        nav.navigate(PlayerRoute(itemId, startMs, queue, shuffle = shuffle))
     }
     fun search() = nav.navigate(SearchRoute) { launchSingleTop = true }
     fun settings() = nav.navigate(SettingsRoute) { launchSingleTop = true }
+    fun homeRows() = nav.navigate(HomeRowsRoute) { launchSingleTop = true }
     fun licenses() = nav.navigate(LicensesRoute) { launchSingleTop = true }
     fun diagnostics() = nav.navigate(DiagnosticsRoute) { launchSingleTop = true }
     /** After signing a profile out: the picker, with nothing underneath. */
@@ -169,6 +179,7 @@ fun EmberfinNavHost(
         }
     }
 
+    CompositionLocalProvider(LocalSpoilerGuard provides rememberSpoilerGuard(sessions)) {
     NavHost(
         navController = nav,
         startDestination = StartRoute,
@@ -220,6 +231,7 @@ fun EmberfinNavHost(
                     queue = r.queue,
                     audioIndex = r.audio.takeIf { it != PlayerRoute.NO_INDEX },
                     subtitleIndex = r.subtitle.takeIf { it != PlayerRoute.NO_INDEX },
+                    shuffle = r.shuffle,
                 ),
                 onExit = { if (onTop()) nav.popBackStack() },
                 // Post-play "More like this": the title's page replaces the player.
@@ -229,8 +241,23 @@ fun EmberfinNavHost(
         composable<SearchRoute> { SearchScreen(app) }
         composable<VoiceSearchRoute> { entry -> SearchScreen(app, initialQuery = entry.toRoute<VoiceSearchRoute>().query) }
         composable<SettingsRoute> { SettingsScreen(app) }
+        composable<HomeRowsRoute> { HomeRowsScreen(app) }
         composable<LicensesRoute> { LicensesScreen(app) }
         composable<DiagnosticsRoute> { DiagnosticsScreen(app) }
+    }
+    }
+}
+
+/** The active profile's spoiler-free mode, following the setting and the profile. */
+@Composable
+private fun rememberSpoilerGuard(sessions: SessionManager): SpoilerGuard {
+    val settings: SettingsStore = koinInject()
+    val session by sessions.current.collectAsState()
+    val profile = session?.account?.key ?: return SpoilerGuard()
+    // Keyed, so one profile's choice never shows for a moment on another's screens.
+    return key(profile) {
+        val on by remember { settings.settings(profile).map { it.spoilerFree } }.collectAsState(settings.snapshot(profile).spoilerFree)
+        SpoilerGuard(on)
     }
 }
 

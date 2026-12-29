@@ -15,12 +15,17 @@ import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.data.runCatchingCancellable
 import com.johnw.emberfin.search.DeepLinks
 import com.johnw.emberfin.settings.SettingsStore
+import com.johnw.emberfin.ui.SpoilerGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,7 +44,7 @@ import org.jellyfin.sdk.model.api.BaseItemDto
  * so a sideloaded build publishes for nothing. While off nothing is published or fetched, and
  * switching it off (or starting with it off) removes the programs already there.
  */
-@OptIn(FlowPreview::class)
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class WatchNext(
     private val context: Context,
     private val sessions: SessionManager,
@@ -56,6 +61,12 @@ class WatchNext(
     init {
         scope.launch { sessions.current.collect { if (it == null && enabled) publishSafely(emptyList()) } }
         scope.launch { versions.version.drop(1).debounce(REFRESH_DELAY_MS).collect { if (enabled) refresh() } }
+        // Spoiler-free mode turned on or off: the pictures already published change too.
+        scope.launch {
+            sessions.current.flatMapLatest { s ->
+                if (s == null) emptyFlow() else settings.settings(s.account.key).map { it.spoilerFree }.distinctUntilChanged().drop(1)
+            }.collect { if (enabled) refresh() }
+        }
         scope.launch {
             var previousOn: Boolean? = null
             settings.settings(null).map { it.watchNext }.distinctUntilChanged().collect { on ->
@@ -76,7 +87,8 @@ class WatchNext(
         if (!enabled) return
         scope.launch {
             if (sessions.current.value?.account?.key != session.account.key || !enabled) return@launch
-            publishSafely(WatchNextPlanner.entries(resume, nextUp, System.currentTimeMillis(), { image(session, it) }))
+            val spoilers = spoilers(session)
+            publishSafely(WatchNextPlanner.entries(resume, nextUp, System.currentTimeMillis(), { image(session, spoilers.forLauncher(it)) }))
         }
     }
 
@@ -86,11 +98,14 @@ class WatchNext(
         val entries = runCatchingCancellable {
             val resume = library.resume(session)
             val nextUp = library.nextUp(session)
-            WatchNextPlanner.entries(resume, nextUp, System.currentTimeMillis(), { image(session, it) })
+            val spoilers = spoilers(session)
+            WatchNextPlanner.entries(resume, nextUp, System.currentTimeMillis(), { image(session, spoilers.forLauncher(it)) })
         }.onFailure { Log.w(TAG, "Couldn't load the rows", it) }.getOrNull() ?: return
         if (sessions.current.value?.account?.key != session.account.key || !enabled) return
         publishSafely(entries)
     }
+
+    private suspend fun spoilers(session: ActiveSession) = SpoilerGuard(settings.settings(session.account.key).first().spoilerFree)
 
     private fun image(session: ActiveSession, item: BaseItemDto): String? =
         (ImageUrls.landscape(session.api, item) ?: ImageUrls.backdrop(session.api, item))?.url
