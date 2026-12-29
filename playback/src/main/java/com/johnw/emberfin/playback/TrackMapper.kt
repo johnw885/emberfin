@@ -54,17 +54,29 @@ object TrackMapper {
             .indexOfFirst { it.index == index }.takeIf { it >= 0 }
 
     /**
-     * Matches an embedded [TrackTarget.Embedded] against ExoPlayer's [groups] by ID, language,
-     * codec/MIME, channel count, and label before falling back to [expectedOrdinal] (B12).
+     * Matches an embedded [TrackTarget.Embedded] against ExoPlayer's [groups] by language,
+     * codec/MIME, channel count, label, track number and position (B12).
+     *
+     * ExoPlayer lists a file's tracks in file order but leaves out those it can't read. So when it
+     * has as many as the server does ([embeddedCount]), [expectedOrdinal] is the answer unless
+     * language and codec both disagree. That matters for tracks nothing else tells apart, such as
+     * two English subtitles with the same (or no) title.
      */
-    fun matchEmbeddedGroup(stream: MediaStream?, expectedOrdinal: Int, groups: List<ExoTrackInfo>): Int? {
+    fun matchEmbeddedGroup(
+        stream: MediaStream?,
+        expectedOrdinal: Int,
+        groups: List<ExoTrackInfo>,
+        embeddedCount: Int? = null,
+    ): Int? {
         if (groups.isEmpty()) return null
         if (stream == null) return expectedOrdinal.takeIf { it in groups.indices }
 
         val targetLang = AudioTrackPolicy.normalizeLanguage(stream.language)
         val targetCodec = stream.codec?.lowercase(Locale.ROOT)?.trim()
         val targetChannels = stream.channels ?: 0
-        val targetIndexStr = stream.index.toString()
+        // Matroska and MP4 number their tracks from 1, Jellyfin its streams from 0.
+        val targetTrackNumber = stream.index + 1
+        val ordinalScore = if (embeddedCount == groups.size) 6 else 1
 
         var bestIdx: Int? = null
         var bestScore = Int.MIN_VALUE
@@ -94,13 +106,8 @@ object TrackMapper {
                 if (matchesLabel) score += 3
             }
 
-            if (g.id != null && g.id == targetIndexStr) {
-                score += 2
-            }
-
-            if (i == expectedOrdinal) {
-                score += 1
-            }
+            if (trackNumber(g.id) == targetTrackNumber) score += 2
+            if (i == expectedOrdinal) score += ordinalScore
 
             if (score > bestScore) {
                 bestScore = score
@@ -110,6 +117,9 @@ object TrackMapper {
 
         return bestIdx ?: expectedOrdinal.takeIf { it in groups.indices }
     }
+
+    /** The file's track number in an ExoPlayer format id: "3", or "0:3" next to side-loaded subtitles. */
+    internal fun trackNumber(id: String?): Int? = id?.substringAfterLast(':')?.toIntOrNull()
 
     internal fun codecMatchesMime(codec: String?, mime: String?): Boolean? {
         val c = codec?.lowercase(Locale.ROOT)?.trim() ?: return null

@@ -242,27 +242,29 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         enableImageTypes = imageTypes, imageTypeLimit = 1, enableTotalRecordCount = true,
     )
 
+    // The lists below are keyed by item id on screen, where a duplicate would crash the row.
+
     suspend fun seasons(s: ActiveSession, seriesId: UUID): List<BaseItemDto> = io {
         s.api.showApi.getSeasons(seriesId = seriesId, userId = s.userId, enableUserData = true, enableImageTypes = imageTypes, imageTypeLimit = 1)
-            .content.items
+            .content.items.distinctBy { it.id }
     }
 
     suspend fun episodes(s: ActiveSession, seriesId: UUID, seasonId: UUID): List<BaseItemDto> = io {
         s.api.showApi.getEpisodes(
             seriesId = seriesId, userId = s.userId, seasonId = seasonId, fields = listOf(ItemFields.OVERVIEW),
             enableUserData = true, enableImages = true, enableImageTypes = imageTypes, imageTypeLimit = 1,
-        ).content.items
+        ).content.items.distinctBy { it.id }
     }
 
     suspend fun similar(s: ActiveSession, itemId: UUID, limit: Int = 16): List<BaseItemDto> = io {
-        s.api.libraryApi.getSimilarItems(itemId = itemId, userId = s.userId, limit = limit, fields = listFields).content.items
+        s.api.libraryApi.getSimilarItems(itemId = itemId, userId = s.userId, limit = limit, fields = listFields).content.items.distinctBy { it.id }
     }
 
     /** A person's titles in this library, newest first. */
     suspend fun filmography(s: ActiveSession, personId: UUID): List<BaseItemDto> = items(
         s, kinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES), personIds = listOf(personId),
         sortBy = listOf(ItemSortBy.PREMIERE_DATE), order = SortOrder.DESCENDING, limit = 100,
-    ).items
+    ).items.distinctBy { it.id }
 
     /** Search titles: movies and series first (posters), then episodes and home videos. */
     suspend fun search(s: ActiveSession, term: String, limit: Int = 60): List<BaseItemDto> = io {
@@ -272,12 +274,12 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
                 includeItemTypes = SearchKinds, fields = listFields, enableUserData = true,
                 enableImageTypes = imageTypes, imageTypeLimit = 1, enableTotalRecordCount = false,
             ),
-        ).content.items
+        ).content.items.distinctBy { it.id }
     }
 
     /** Search people (cast and crew) by name. */
     suspend fun searchPeople(s: ActiveSession, term: String, limit: Int = 20): List<BaseItemDto> = io {
-        s.api.personApi.getPersons(searchTerm = term, limit = limit, userId = s.userId, enableImages = true).content.items
+        s.api.personApi.getPersons(searchTerm = term, limit = limit, userId = s.userId, enableImages = true).content.items.distinctBy { it.id }
     }
 
     /** Search suggestions before anything is typed: the newest movies and series. */

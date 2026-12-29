@@ -1,5 +1,6 @@
 package com.johnw.emberfin.details
 
+import androidx.compose.ui.focus.focusProperties
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -135,7 +136,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                     item(key = "episodes") {
                         Section("Episodes", Modifier.section(i)) {
                             if (state.seasons.size > 1) {
-                                PivotRow(state.seasons, key = { _, s -> s.id.toString() }, gap = 4.dp, padding = PaddingValues(horizontal = Dimens.ScreenPadding)) { n, season, m ->
+                                PivotRow(state.seasons, key = { _, s -> s.id.toString() }, gap = 4.dp, padding = PaddingValues(horizontal = Dimens.ScreenPadding), selected = state.seasonIndex) { n, season, m ->
                                     NavItem(
                                         season.name ?: "Season ${n + 1}", selected = n == state.seasonIndex,
                                         onClick = { vm.selectSeason(n) }, onFocus = { vm.selectSeason(n) }, modifier = m,
@@ -235,25 +236,37 @@ private fun ScrolledDim(listState: LazyListState) {
     )
 }
 
-/** A row that keeps its focused item at the left edge, and stops at both ends. */
+/**
+ * A row that keeps its focused item at the left edge, and stops at both ends. Focus comes back to
+ * the item it left from, or always enters at [selected] when there is one: a season tab opens its
+ * season on focus, so entering at any other tab would change the season just by passing through.
+ */
 @Composable
 private fun <T> PivotRow(
     items: List<T>,
     key: (Int, T) -> Any,
     gap: androidx.compose.ui.unit.Dp = Dimens.TileGap,
     padding: PaddingValues = Dimens.RowPadding,
+    selected: Int? = null,
     content: @Composable (Int, T, Modifier) -> Unit,
 ) {
-    val state = rememberLazyListState()
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = selected ?: 0)
     val scope = rememberCoroutineScope()
+    val entry = remember { FocusRequester() }
+    val focused = remember { mutableStateOf(false) }
+    // The selected item must be on screen to take focus.
+    LaunchedEffect(selected) { if (selected != null && !focused.value) state.scrollToItem(selected) }
+    val enter = if (selected == null) Modifier.focusRestorer()
+    else Modifier.onFocusChanged { focused.value = it.hasFocus }.focusProperties { onEnter = { entry.requestFocus() } }
     LazyRow(
         state = state,
         contentPadding = padding,
         horizontalArrangement = Arrangement.spacedBy(gap),
-        modifier = Modifier.focusRestorer().stopHorizontalExit(),
+        modifier = enter.stopHorizontalExit(),
     ) {
         itemsIndexed(items, key = { i, it -> key(i, it) }) { i, item ->
-            content(i, item, Modifier.onFocusChanged { if (it.isFocused || it.hasFocus) scope.pivotTo(state, i) })
+            val m = if (i == selected) Modifier.focusRequester(entry) else Modifier
+            content(i, item, m.onFocusChanged { if (it.isFocused || it.hasFocus) scope.pivotTo(state, i) })
         }
     }
 }

@@ -75,4 +75,20 @@ class TrackMemoryTest {
     @Test fun `no preference changes nothing`() {
         assertEquals(ResolvedTracks(null, null), TrackMemory.resolve(null, episodeA, policy))
     }
+
+    /** On an optical output the server converts the AAC 5.1; the stereo commentary plays directly. */
+    @Test fun `the main track isn't swapped for a commentary that plays directly`() {
+        val optical = AudioTrackPolicy(outputMode = AudioOutputMode.OPTICAL_AC3)
+        val streams = listOf(video(0), audio(1, "aac", "eng", channels = 6), audio(2, "aac", "eng", channels = 2, title = "Commentary"))
+        assertEquals(1, TrackMemory.resolve(TrackPreference(TrackMemory.audioFrom(streams, 1)), streams, optical).audioIndex)
+        assertEquals(2, TrackMemory.resolve(TrackPreference(TrackMemory.audioFrom(streams, 2)), streams, optical).audioIndex)
+        // An episode without a commentary: its normal sound.
+        assertEquals(1, TrackMemory.resolve(TrackPreference(TrackMemory.audioFrom(streams, 2)), streams.take(2), optical).audioIndex)
+    }
+
+    @Test fun `a remembered language the server must convert is still that language`() {
+        val optical = AudioTrackPolicy(outputMode = AudioOutputMode.OPTICAL_AC3)
+        val streams = listOf(video(0), audio(1, "ac3", "eng", channels = 6), audio(2, "dts", "jpn", channels = 6))
+        assertEquals(2, TrackMemory.resolve(TrackPreference(TrackMemory.audioFrom(streams, 2)), streams, optical).audioIndex)
+    }
 }

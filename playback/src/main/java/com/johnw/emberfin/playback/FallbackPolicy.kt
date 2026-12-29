@@ -57,8 +57,10 @@ object FallbackPolicy {
      * step to MPEG-TS (`ts`) at the same tier before escalating to full video transcoding.
      */
     fun onError(errorCode: Int, current: PlaybackTier, hlsContainer: String): FallbackStep? = when (current) {
+        // "Unspecified" on the original file is an extractor that choked on it (a dropped connection
+        // has its own codes): the server's repackaged stream gets around that.
         PlaybackTier.DIRECT_PLAY ->
-            if (qualifies(errorCode)) FallbackStep(PlaybackTier.DIRECT_STREAM, DeviceProfileBuilder.DEFAULT_HLS_CONTAINER) else null
+            if (qualifies(errorCode) || errorCode == ERROR_IO_UNSPECIFIED) FallbackStep(PlaybackTier.DIRECT_STREAM, DeviceProfileBuilder.DEFAULT_HLS_CONTAINER) else null
         PlaybackTier.DIRECT_STREAM -> when {
             hlsContainer == DeviceProfileBuilder.DEFAULT_HLS_CONTAINER && isFmp4FallbackError(errorCode) ->
                 FallbackStep(PlaybackTier.DIRECT_STREAM, DeviceProfileBuilder.FALLBACK_HLS_CONTAINER)
@@ -88,6 +90,10 @@ object FallbackPolicy {
 
     /** A decoder, audio-output or container error: the kind a simpler stream can fix. */
     fun qualifies(errorCode: Int): Boolean = errorCode in FALLBACK_ERRORS
+
+    /** The container itself couldn't be read, whichever of its tracks play: direct play of this file won't work. */
+    fun isContainerError(errorCode: Int): Boolean =
+        errorCode == ERROR_PARSING_CONTAINER_MALFORMED || errorCode == ERROR_PARSING_CONTAINER_UNSUPPORTED
 
     /** True for errors that an fMP4 -> MPEG-TS HLS container switch can recover from. */
     fun isFmp4FallbackError(errorCode: Int): Boolean = errorCode in FMP4_FALLBACK_ERRORS

@@ -326,7 +326,7 @@ fun BrowseLayout(
 }
 
 /** Whether the rows hold focus, and when they last lost it. Plain fields: nothing recomposes on them. */
-private class RowsFocusWatch {
+internal class RowsFocusWatch {
     var focused = false
         private set
     private var lostAt = 0L

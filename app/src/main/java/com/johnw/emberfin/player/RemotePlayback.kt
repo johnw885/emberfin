@@ -29,6 +29,8 @@ class RemotePlayback(
         fun onInput()
         /** The "still watching?" prompt is up. */
         val askingStillWatching: Boolean
+        /** An item is loading: the player still holds the previous one, which nothing may start or seek. */
+        val loading: Boolean
         /** A dialog, menu or panel is up, or nothing is playing yet: the skip keys do nothing. */
         val skipBlocked: Boolean
         fun stop()
@@ -53,6 +55,7 @@ class RemotePlayback(
 
     private fun onPlaystate(request: PlaystateRequest) {
         host.onInput()
+        if (host.loading && request.command !in WHILE_LOADING) return
         val player = controller.player
         when (request.command) {
             PlaystateCommand.STOP -> host.stop()
@@ -71,6 +74,7 @@ class RemotePlayback(
     /** Media keys and HDMI-CEC: input like any key, and Play answers "still watching?" like Continue. */
     fun onSessionPlayPause(play: Boolean): Boolean {
         host.onInput()
+        if (host.loading) return true
         if (!play || !host.askingStillWatching) return false
         host.continueWatching()
         return true
@@ -108,5 +112,6 @@ class RemotePlayback(
 
     private companion object {
         const val SKIP_MS = 10_000L
+        val WHILE_LOADING = setOf(PlaystateCommand.STOP, PlaystateCommand.NEXT_TRACK, PlaystateCommand.PREVIOUS_TRACK)
     }
 }

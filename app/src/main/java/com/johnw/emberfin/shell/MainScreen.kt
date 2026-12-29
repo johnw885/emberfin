@@ -1,5 +1,8 @@
 package com.johnw.emberfin.shell
 
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -137,7 +140,10 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     // Kids mode turned on while on a tab it hides.
     LaunchedEffect(tabs) { if (current !in tabs) current = Tab.Home }
     val navFocused = remember { mutableStateOf(false) }
-    val autoFocus = remember { { !navFocused.value } }
+    // No key pressed since this screen appeared: the nav only has the focus because nothing else
+    // had loaded yet, so what loads may take it.
+    val untouched = remember { mutableStateOf(true) }
+    val autoFocus = remember { { !navFocused.value || untouched.value } }
     val navRequester = remember { FocusRequester() }
     val holder = rememberSaveableStateHolder()
     val activity = LocalActivity.current
@@ -194,7 +200,7 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
         }
     }
     val loadedRef = remember { LoadedRef() }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) untouched.value = false; false }) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabAlpha.value }.onFocusChanged { contentFocused.value = it.hasFocus }) {
         CompositionLocalProvider(LocalAutoFocus provides autoFocus) {
         com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = actions.open, onChanged = bumpReload, loaded = { loadedRef.current }) {
@@ -252,7 +258,10 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
             OfflineBanner(vm.session.account.serverName, problem, onRetry = bumpReload, modifier = Modifier.align(Alignment.BottomCenter))
         }
     }
-    // Nothing focusable yet (still loading, or an empty tab): park focus on the nav.
+    // Back switched to Home: the highlight goes along, instead of staying on the tab it left.
+    LaunchedEffect(current) { if (navFocused.value) runCatching { navRequester.requestFocus() } }
+    // Nothing focusable yet (still loading, or an empty tab): park focus on the nav. What loads
+    // after that may still take it, unless a key was pressed.
     LaunchedEffect(current) {
         delay(700)
         if (!navFocused.value && !contentFocused.value) runCatching { navRequester.requestFocus() }
@@ -327,9 +336,14 @@ private fun go(nav: AppNavigator, item: BaseItemDto, target: OpenTarget) {
 
 private fun BrowseActions.withList(toggle: (BaseItemDto) -> Unit) = BrowseActions(open, play, toggle)
 
+/** Runs [refresh] once for each new [tick], not again every time its tab is shown. */
 @Composable
 private fun ReloadOn(tick: Int, refresh: () -> Unit) {
-    LaunchedEffect(tick) { if (tick > 0) refresh() }
+    var seen by rememberSaveable { mutableIntStateOf(tick) }
+    LaunchedEffect(tick) {
+        if (tick > seen) refresh()
+        seen = tick
+    }
 }
 
 private class LoadedRef {

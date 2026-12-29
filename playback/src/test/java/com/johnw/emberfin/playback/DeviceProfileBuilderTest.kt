@@ -99,9 +99,19 @@ class DeviceProfileBuilderTest {
         val settings = PlaybackSettings(audioOutputMode = AudioOutputMode.OPTICAL_AC3)
         val profile = DeviceProfileBuilder.from(caps2ch, settings).build(120_000_000)
         assertEquals("6", profile.transcodingProfiles!!.single().maxAudioChannels)
-        val videoAudioMax = profile.codecProfiles!!.single { it.type == CodecType.VIDEO_AUDIO }
+        val videoAudioMax = profile.codecProfiles!!.single { it.type == CodecType.VIDEO_AUDIO && it.codec == null }
             .conditions!!.single { it.property == ProfileConditionValue.AUDIO_CHANNELS }.value
         assertEquals("6", videoAudioMax)
+    }
+
+    /** An AAC 5.1 track direct-played on the optical output, as stereo PCM. */
+    @Test fun `OPTICAL_AC3 direct-plays AAC and MP3 only up to stereo, other modes don't limit them`() {
+        fun aacLimit(mode: AudioOutputMode) =
+            DeviceProfileBuilder.from(streamer, PlaybackSettings(audioOutputMode = mode)).build(120_000_000)
+                .codecProfiles!!.singleOrNull { it.type == CodecType.VIDEO_AUDIO && it.codec == "aac,mp3" }
+                ?.conditions?.singleOrNull { it.property == ProfileConditionValue.AUDIO_CHANNELS }?.value
+        assertEquals("2", aacLimit(AudioOutputMode.OPTICAL_AC3))
+        listOf(AudioOutputMode.AUTO, AudioOutputMode.DECODE_PCM, AudioOutputMode.MANUAL).forEach { assertEquals(it.name, null, aacLimit(it)) }
     }
 
     @Test fun `MANUAL preserves surround channel count above 2ch HDMI EDID when passthrough codecs enabled`() {

@@ -1,5 +1,6 @@
 package com.johnw.emberfin.nav
 
+import androidx.navigation.NavOptionsBuilder
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
@@ -154,13 +155,15 @@ fun EmberfinNavHost(
                     !entry.destination.hasRoute<AddProfileRoute>()
             }
             preview.release()
+            // Whatever opens replaces the player: it stops now, and Back mustn't start it again.
+            val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
+            val replacePlayer: NavOptionsBuilder.() -> Unit = { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
             when (link) {
-                is DeepLink.Details -> nav.navigate(DetailsRoute(link.itemId))
-                is DeepLink.Search -> nav.navigate(VoiceSearchRoute(link.query))
+                is DeepLink.Details -> nav.navigate(DetailsRoute(link.itemId), replacePlayer)
+                is DeepLink.Search -> nav.navigate(VoiceSearchRoute(link.query), replacePlayer)
                 is DeepLink.Play -> {
                     themeMusic.stopNow()
-                    val onPlayer = nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true
-                    nav.navigate(PlayerRoute(link.itemId, PlayerArgs.RESUME)) { if (onPlayer) popUpTo<PlayerRoute> { inclusive = true } }
+                    nav.navigate(PlayerRoute(link.itemId, PlayerArgs.RESUME), replacePlayer)
                 }
             }
         }

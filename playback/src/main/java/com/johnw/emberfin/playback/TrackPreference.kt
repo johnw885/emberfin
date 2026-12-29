@@ -49,12 +49,16 @@ object TrackMemory {
     private fun audio(pref: AudioPreference, streams: List<MediaStream>, policy: AudioTrackPolicy): Int? {
         val allAudio = policy.menuTracks(streams)
         if (allAudio.isEmpty()) return null
-        val playable = allAudio.filter { policy.playbackMode(it) != AudioPlaybackMode.SERVER_TRANSCODE }.ifEmpty { allAudio }
-        val inLanguage = playable.filter { pref.language == null || AudioTrackPolicy.normalizeLanguage(it.language) == AudioTrackPolicy.normalizeLanguage(pref.language) }
+        val inLanguage = allAudio.filter { pref.language == null || AudioTrackPolicy.normalizeLanguage(it.language) == AudioTrackPolicy.normalizeLanguage(pref.language) }
         if (inLanguage.isEmpty()) return null // That language isn't in this episode: the usual choice.
-        // The same kind of track as last time (episodes of one release share titles like "Dolby Digital 5.1").
-        inLanguage.firstOrNull { pref.title != null && it.displayTitle == pref.title }?.let { return it.index }
-        return when (val choice = policy.choose(inLanguage, pref.language)) {
+        // Language and commentary or not come first: a commentary that plays directly is no stand-in
+        // for the film's own sound that the server must convert.
+        val commentary = AudioTrackPolicy.isCommentary(pref.title)
+        val sameKind = inLanguage.filter { AudioTrackPolicy.isCommentary(it) == commentary }.ifEmpty { inLanguage }
+        val playable = sameKind.filter { policy.playbackMode(it) != AudioPlaybackMode.SERVER_TRANSCODE }.ifEmpty { sameKind }
+        // The same track as last time (episodes of one release share titles like "Dolby Digital 5.1").
+        playable.firstOrNull { pref.title != null && it.displayTitle == pref.title }?.let { return it.index }
+        return when (val choice = policy.choose(playable, pref.language)) {
             is AudioChoice.Track -> choice.index
             is AudioChoice.TranscodeFrom -> choice.index
             AudioChoice.None -> null
