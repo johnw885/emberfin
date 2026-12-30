@@ -170,6 +170,8 @@ private fun CaptioningManager.snapshot(): SystemCaptionDefaults {
  * not customized Emberfin's subtitle settings.
  *
  * @param videoAspect width/height of the picture, so cues land inside the letterboxed frame.
+ * @param pictureSize how the picture fills the screen. Bitmap cues are placed and sized with it; text
+ *   keeps to the part of the picture that's on screen.
  */
 @Composable
 fun SubtitleLayer(
@@ -179,6 +181,7 @@ fun SubtitleLayer(
     background: Boolean,
     liftForOverlay: Boolean,
     hasCustomSubtitles: Boolean = true,
+    pictureSize: PictureSize = PictureSize.FIT,
 ) {
     if (cues.isEmpty()) return
     val context = LocalContext.current
@@ -200,10 +203,12 @@ fun SubtitleLayer(
         val density = LocalDensity.current
         val screenW = constraints.maxWidth.toFloat()
         val screenH = constraints.maxHeight.toFloat()
-        val aspect = if (videoAspect > 0f) videoAspect else screenW / screenH
-        val (frameW, frameH) = if (screenW / screenH > aspect) (screenH * aspect) to screenH else screenW to (screenW / aspect)
+        val (frameW, frameH) = PictureSizing.of(pictureSize, videoAspect, screenW, screenH)
         val frameX = (screenW - frameW) / 2
         val frameY = (screenH - frameH) / 2
+        // A zoomed picture is taller than the screen; text goes by what's visible of it.
+        val visibleY = frameY.coerceAtLeast(0f)
+        val visibleH = screenH - 2 * visibleY
 
         cues.filter { it.bitmap != null }.forEach { cue ->
             val bmp = cue.bitmap!!
@@ -229,7 +234,7 @@ fun SubtitleLayer(
         )
 
         if (topCues.isNotEmpty()) {
-            val topInset = frameY + frameH * PlayerDimens.SUBTITLE_INSET
+            val topInset = visibleY + visibleH * PlayerDimens.SUBTITLE_INSET
             Column(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -240,7 +245,7 @@ fun SubtitleLayer(
             }
         }
         if (bottomCues.isNotEmpty()) {
-            val bottomInset = (screenH - (frameY + frameH)) + frameH * PlayerDimens.SUBTITLE_INSET + if (liftForOverlay) screenH * PlayerDimens.SUBTITLE_LIFT else 0f
+            val bottomInset = visibleY + visibleH * PlayerDimens.SUBTITLE_INSET + if (liftForOverlay) screenH * PlayerDimens.SUBTITLE_LIFT else 0f
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)

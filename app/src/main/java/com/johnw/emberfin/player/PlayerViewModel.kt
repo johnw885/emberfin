@@ -44,6 +44,7 @@ import com.johnw.emberfin.playback.Trickplay
 import com.johnw.emberfin.ui.Art
 import com.johnw.emberfin.ui.ItemFormat
 import com.johnw.emberfin.ui.SpoilerGuard
+import com.johnw.emberfin.ui.VersionLabels
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -91,8 +92,8 @@ data class TrackOption(val index: Int, val label: String, val tag: String? = nul
 /** A chapter of the version that's playing. [art] is null when the server has no still for it. */
 data class Chapter(val name: String, val startMs: Long, val art: Art?)
 
-/** One version of the title. [detail] says what it is when [label] is just a file name ("4K HEVC HDR10"). */
-data class VersionOption(val id: String, val label: String, val detail: String?)
+/** One version of the title, named by [VersionLabels]. */
+data class VersionOption(val id: String, val label: String)
 
 data class PostPlayCard(val id: String, val title: String, val meta: String?, val art: Art?)
 
@@ -324,13 +325,16 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             try {
                 val item = app.library.item(api, userId, itemId)
                 this@PlayerViewModel.item = item
-                val start = if (startMs == PlayerArgs.RESUME) resumePosition(item) else startMs
                 // A series remembers the audio/subtitle choice made in any of its episodes.
                 val remembered = item.seriesId?.takeIf { item.type == BaseItemKind.EPISODE }?.let { seriesId ->
                     runCatching { app.seriesTracks.get(session.account.key, seriesId.toString()) }.getOrNull()
                 }
                 val picked = MediaVersions.pick(item, mediaSourceId)
                 version = picked
+                val asked = if (startMs == PlayerArgs.RESUME) resumePosition(item) else startMs
+                // The resume point may be past the end of a shorter version.
+                val source = picked?.let { id -> item.mediaSources?.firstOrNull { it.id == id } }
+                val start = if (source == null) asked else MediaVersions.startIn(asked, source.runTimeTicks)
                 val askedQuality = quality
                 val plan = negotiator.plan(
                     api,
@@ -355,7 +359,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                         loading = false,
                         trickplay = Trickplay.from(item, plan.mediaSourceId),
                         isEpisode = item.type == BaseItemKind.EPISODE,
-                        versions = MediaVersions.choices(item).map(::versionOption),
+                        versions = versionOptions(MediaVersions.choices(item)),
                     ).withTracks(plan)
                 }
                 extrasJob = viewModelScope.launch { loadExtras(item, plan) }
@@ -977,12 +981,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                 )
             }.sortedBy { it.startMs }.takeIf { it.size > 1 }.orEmpty()
 
-        internal fun versionOption(source: MediaSourceInfo): VersionOption {
-            val video = source.mediaStreams?.firstOrNull { it.type == MediaStreamType.VIDEO }
-            val detail = video?.displayTitle?.trim()?.takeIf { it.isNotEmpty() }
-            val name = source.name?.trim()?.takeIf { it.isNotEmpty() }
-            return VersionOption(source.id.orEmpty(), name ?: detail ?: "Version", detail.takeIf { name != null })
-        }
+        internal fun versionOptions(sources: List<MediaSourceInfo>): List<VersionOption> =
+            sources.zip(VersionLabels.of(sources)) { source, label -> VersionOption(source.id.orEmpty(), label) }
 
         /** Title line and the episode line under it. */
         fun titles(item: BaseItemDto): Pair<String, String?> {

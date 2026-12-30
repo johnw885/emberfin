@@ -131,10 +131,8 @@ class PlayerIntegrationTest {
         assertTrue(PlayerViewModel.chapters(item.copy(chapters = null), still).isEmpty())
     }
 
-    @Test fun `a version is named by its file, else by its picture`() {
-        val video = audioStream(0, "hevc").copy(type = MediaStreamType.VIDEO, displayTitle = "4K HEVC HDR10")
-        assertEquals(VersionOption("a", "Director's cut", "4K HEVC HDR10"), PlayerViewModel.versionOption(source("a", video).copy(name = "Director's cut")))
-        assertEquals(VersionOption("a", "4K HEVC HDR10", null), PlayerViewModel.versionOption(source("a", video)))
-        assertEquals(VersionOption("a", "Version", null), PlayerViewModel.versionOption(source("a")))
+    @Test fun `each version keeps its id beside its label`() {
+        val options = PlayerViewModel.versionOptions(listOf(source("a").copy(name = "Theatrical"), source("b").copy(name = "Extended")))
+        assertEquals(listOf(VersionOption("a", "Theatrical"), VersionOption("b", "Extended")), options)
     }
 }

@@ -22,6 +22,13 @@ object MediaVersions {
     fun pick(item: BaseItemDto, wanted: String?): String? =
         wanted?.let { id -> item.mediaSources?.firstOrNull { sameId(it.id, id) }?.id }
 
+    /** [item] with version [id] as its first source, the one everything that describes a title goes by. */
+    fun asVersion(item: BaseItemDto, id: String?): BaseItemDto {
+        val sources = item.mediaSources.orEmpty()
+        val source = sources.firstOrNull { sameId(it.id, id) } ?: return item
+        return item.copy(mediaSources = listOf(source) + (sources - source), runTimeTicks = source.runTimeTicks ?: item.runTimeTicks)
+    }
+
     /** Jellyfin writes the same id with and without dashes. */
     fun sameId(a: String?, b: String?): Boolean =
         a != null && b != null && a.replace("-", "").equals(b.replace("-", ""), ignoreCase = true)

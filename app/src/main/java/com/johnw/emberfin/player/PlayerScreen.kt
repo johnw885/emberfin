@@ -23,12 +23,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Constraints
 import androidx.activity.compose.LocalActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -42,7 +45,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.media3.common.Player
 import android.view.SurfaceView
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -52,10 +54,25 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.johnw.emberfin.playback.PlaybackController
 import com.johnw.emberfin.EmberfinApp
 import com.johnw.emberfin.playback.SegmentUi
+import com.johnw.emberfin.playback.TimingRange
+import com.johnw.emberfin.ui.LocalSpoilerGuard
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /** Which overlay control the D-pad is on. The screen keeps a single Compose focus target and tracks this itself. */
-enum class PlayerFocus { SEEK_BAR, EPISODES, AUDIO_SUBS, NEXT_EPISODE, PILL }
+enum class PlayerFocus { SEEK_BAR, EPISODES, CHAPTERS, AUDIO_SUBS, SETTINGS, NEXT_EPISODE, PILL }
+
+/** The overlay's bottom row, left to right: what's drawn and what the D-pad walks through. */
+internal fun overlayButtons(state: PlayerUiState): List<PlayerFocus> = buildList {
+    if (state.isEpisode) add(PlayerFocus.EPISODES)
+    if (state.chapters.isNotEmpty()) add(PlayerFocus.CHAPTERS)
+    add(PlayerFocus.AUDIO_SUBS)
+    add(PlayerFocus.SETTINGS)
+    if (state.nextTitle != null) add(PlayerFocus.NEXT_EPISODE)
+}
+
+/** The panels that open from the bottom row; Back returns to their button. (Episodes has its own controller.) */
+private enum class PlayerMenu { TRACKS, CHAPTERS, SETTINGS }
 
 /**
  * The player. Entry point for every "play" action:
@@ -107,9 +124,23 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
     var nextUp by remember { mutableStateOf(NextUpChoice.PLAY_NEXT) }
     var scrubTarget by remember { mutableStateOf<Long?>(null) }
     var scrubTick by remember { mutableIntStateOf(0) }
-    var menuOpen by remember { mutableStateOf(false) }
-    var menuColumn by remember { mutableIntStateOf(0) }
-    var menuRow by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf<PlayerMenu?>(null) }
+    val menuOpen = menu != null
+    var trackFocus by remember { mutableStateOf(TrackMenuFocus()) }
+    var settingFocus by remember { mutableIntStateOf(0) }
+    var chapterFocus by remember { mutableIntStateOf(0) }
+    /** The chapter that's playing, kept up to date while the drawer is open. */
+    var chapterPlaying by remember { mutableIntStateOf(0) }
+    val spoilerFree = LocalSpoilerGuard.current.on
+    /** Kept until the player closes, next episodes included. */
+    var pictureSize by remember { mutableStateOf(PictureSize.FIT) }
+    val settingLines = remember(state.versions, state.selectedVersion, state.quality, pictureSize) {
+        PlayerSettingLines.of(state, pictureSize, prefs.maxStreamingBitrate)
+    }
+    val context = LocalContext.current
+    val chapterFrames = remember(state.trickplay, state.chapters) {
+        state.trickplay?.let { ChapterFrames(context, it, state.chapters, vm.api, vm.authorizationHeader, sheets) }
+    }
 
     var duration by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
@@ -187,9 +218,26 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
     LaunchedEffect(state.loading) {
         if (!state.loading) return@LaunchedEffect
         scrubTarget = null
-        menuOpen = false
+        menu = null
         okPending = false
         focus = PlayerFocus.SEEK_BAR
+    }
+
+    // These take the D-pad, so a menu can't stay open under them.
+    LaunchedEffect(state.postPlay == null, state.stillWatching == null, state.error == null) {
+        if (state.postPlay != null || state.stillWatching != null || state.error != null) menu = null
+    }
+    // Another version may have no chapters.
+    LaunchedEffect(state.chapters.isEmpty()) {
+        if (state.chapters.isNotEmpty()) return@LaunchedEffect
+        if (menu == PlayerMenu.CHAPTERS) menu = null
+        if (focus == PlayerFocus.CHAPTERS) focus = PlayerFocus.SEEK_BAR
+    }
+    LaunchedEffect(menu, state.chapters) {
+        while (menu == PlayerMenu.CHAPTERS) {
+            chapterPlaying = ChapterNav.indexAt(state.chapters, player.currentPosition)
+            delay(CHAPTER_POLL_MS)
+        }
     }
 
     LaunchedEffect(state.finished) { if (state.finished) onExit() }
@@ -248,16 +296,68 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         vm.userSeeking = false
     }
 
-    val subtitleOptions = listOf<TrackOption?>(null) + state.subtitleTracks
+    /** Opens Audio & Subtitles on the audio (0) or subtitles (1) column. */
+    fun openTracks(column: Int) {
+        menu = PlayerMenu.TRACKS
+        trackFocus = TrackMenuFocus.on(column, state)
+    }
 
-    /** Shows the track menu's audio (0) or subtitles (1) column, on the selected track. */
-    fun showMenuColumn(column: Int) {
-        menuOpen = true
-        menuColumn = column
-        menuRow = if (column == 0) {
-            state.audioTracks.indexOfFirst { it.index == state.selectedAudio }.coerceAtLeast(0)
-        } else {
-            subtitleOptions.indexOfFirst { it?.index == state.selectedSubtitle }.coerceAtLeast(0)
+    fun openChapters() {
+        chapterPlaying = ChapterNav.indexAt(state.chapters, player.currentPosition)
+        chapterFocus = chapterPlaying
+        menu = PlayerMenu.CHAPTERS
+    }
+
+    fun openSettings() {
+        settingFocus = PlayerSettingLines.start(settingLines)
+        menu = PlayerMenu.SETTINGS
+    }
+
+    /** Goes straight to [positionMs], dropping a scrub that's under way. */
+    fun jumpTo(positionMs: Long) {
+        scrubTarget = null
+        vm.userSeeking = false
+        vm.controller.seekTo(positionMs)
+        showOverlay()
+    }
+
+    /** Keys while a menu is open. */
+    fun onMenuKey(open: PlayerMenu, code: Int, repeat: Int) {
+        // OK counts once: held down, it would pick what it just opened.
+        if (code in OK_KEYS && repeat > 0) return
+        when (open) {
+            PlayerMenu.TRACKS -> onTrackMenuKey(
+                code, repeat, state, trackFocus,
+                onMove = { trackFocus = it },
+                onPick = {
+                    val row = trackFocus.row
+                    if (trackFocus.column == 0) state.audioTracks.getOrNull(row)?.let { vm.selectAudio(it.index) }
+                    else if (row in state.subtitleOptions.indices) vm.selectSubtitle(state.subtitleOptions[row]?.index)
+                    menu = null
+                },
+                onTiming = { range, ms -> if (range == TimingRange.AUDIO_DELAY) vm.setAudioDelay(ms) else vm.setSubtitleOffset(ms) },
+            )
+            PlayerMenu.CHAPTERS -> onChaptersKey(
+                code, chapterFocus, state.chapters.size,
+                onMove = { chapterFocus = it },
+                onPick = { i ->
+                    menu = null
+                    focus = PlayerFocus.SEEK_BAR
+                    state.chapters.getOrNull(i)?.let { jumpTo(it.startMs) }
+                },
+            )
+            PlayerMenu.SETTINGS -> onSettingsKey(
+                code, settingLines, settingFocus,
+                onMove = { settingFocus = it },
+                onPick = { setting ->
+                    when (setting) {
+                        // Stays open, to compare the sizes.
+                        is PlayerSetting.Picture -> pictureSize = setting.size
+                        is PlayerSetting.Version -> { vm.setVersion(setting.id); menu = null }
+                        is PlayerSetting.Quality -> { vm.setQuality(setting.bitrate); menu = null }
+                    }
+                },
+            )
         }
     }
 
@@ -285,6 +385,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 EpisodesRow.EPISODES -> panel.episodes.getOrNull(episodeFocus)?.let {
                     vm.playEpisode(it.id)
                     overlay = false
+                    focus = PlayerFocus.SEEK_BAR
                 }
             }
         }
@@ -308,7 +409,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             streamInfo != null -> vm.closeStreamInfo()
             state.error != null -> onExit()
             state.stillWatching != null -> onExit()
-            menuOpen -> menuOpen = false
+            menuOpen -> menu = null
             episodes != null -> vm.closeEpisodes()
             post != null && post.ended -> onExit()
             post != null -> vm.dismissSegment()
@@ -373,24 +474,15 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         if (code == AndroidKey.KEYCODE_CAPTIONS) {
             // Opens the menu on subtitles; there already, the same key closes it.
             if (native.repeatCount == 0) {
-                if (menuOpen && menuColumn == 1) menuOpen = false else showMenuColumn(1)
+                if (menu == PlayerMenu.TRACKS && trackFocus.column == 1) menu = null else openTracks(1)
             }
             return true
         }
 
-        if (menuOpen) {
-            val rows = if (menuColumn == 0) state.audioTracks.size else subtitleOptions.size
-            when (code) {
-                AndroidKey.KEYCODE_DPAD_UP -> menuRow = (menuRow - 1).coerceAtLeast(0)
-                AndroidKey.KEYCODE_DPAD_DOWN -> menuRow = (menuRow + 1).coerceAtMost((rows - 1).coerceAtLeast(0))
-                AndroidKey.KEYCODE_DPAD_LEFT -> showMenuColumn(0)
-                AndroidKey.KEYCODE_DPAD_RIGHT -> showMenuColumn(1)
-                else -> {
-                    if (menuColumn == 0) state.audioTracks.getOrNull(menuRow)?.let { vm.selectAudio(it.index) }
-                    else if (menuRow in subtitleOptions.indices) vm.selectSubtitle(subtitleOptions[menuRow]?.index)
-                    menuOpen = false
-                }
-            }
+        menu?.let { return true.also { _ -> onMenuKey(it, code, native.repeatCount) } }
+
+        if (code in CHANNEL_KEYS) {
+            ChapterNav.jump(code, state.chapters, scrubTarget ?: player.currentPosition)?.let(::jumpTo)
             return true
         }
 
@@ -406,11 +498,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             )
         ) return true
 
-        val buttons = buildList {
-            if (state.isEpisode) add(PlayerFocus.EPISODES)
-            add(PlayerFocus.AUDIO_SUBS)
-            if (state.nextTitle != null) add(PlayerFocus.NEXT_EPISODE)
-        }
+        val buttons = overlayButtons(state)
         val onButtons = overlay && focus in buttons
         when (code) {
             AndroidKey.KEYCODE_DPAD_LEFT, AndroidKey.KEYCODE_DPAD_RIGHT -> {
@@ -437,12 +525,13 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
             else -> when { // OK / Enter
                 focus == PlayerFocus.PILL && state.segment is SegmentUi.SkipButton -> vm.skipSegment()
                 scrubTarget != null -> commitScrub()
-                onButtons && focus == PlayerFocus.AUDIO_SUBS -> showMenuColumn(0)
+                // Still held from the pick that closed a menu: that mustn't open it again.
+                onButtons && native.repeatCount > 0 -> Unit
+                onButtons && focus == PlayerFocus.AUDIO_SUBS -> openTracks(0)
+                onButtons && focus == PlayerFocus.CHAPTERS -> openChapters()
+                onButtons && focus == PlayerFocus.SETTINGS -> openSettings()
                 onButtons && focus == PlayerFocus.NEXT_EPISODE -> vm.playNext()
-                onButtons && focus == PlayerFocus.EPISODES -> {
-                    vm.openEpisodes()
-                    focus = PlayerFocus.SEEK_BAR
-                }
+                onButtons && focus == PlayerFocus.EPISODES -> vm.openEpisodes()
                 // Play/pause on release; held down, it opens the stream info panel instead.
                 native.repeatCount == 0 -> okPending = true
                 okPending -> {
@@ -464,12 +553,14 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
     ) {
         val panel = episodes
         val post = state.postPlay
-        VideoSurface(vm.controller, aspect, firstFrame, mini = post != null && !post.ended)
+        VideoSurface(vm.controller, aspect, pictureSize, firstFrame, mini = post != null && !post.ended)
         val prompt = state.stillWatching
-        val overlayVisible = (overlay || !playing) && !state.loading && state.error == null && panel == null && post == null && prompt == null
+        // Something covers the bottom of the screen, or all of it.
+        val covered = panel != null || post != null || prompt != null || menu == PlayerMenu.CHAPTERS
+        val overlayVisible = (overlay || !playing) && !state.loading && state.error == null && !covered
         if (overlayVisible) PlayerScrims()
         // Subtitles would draw through the panels, so they pause while one is up.
-        if (panel == null && post == null && prompt == null) {
+        if (!covered) {
             SubtitleLayer(
                 cues = cues,
                 videoAspect = aspect,
@@ -477,6 +568,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 background = prefs.subtitleBackground,
                 liftForOverlay = overlayVisible,
                 hasCustomSubtitles = vm.hasCustomSubtitles,
+                pictureSize = pictureSize,
             )
         }
 
@@ -488,6 +580,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 playing = playing,
                 scrubTarget = scrubTarget,
                 focus = focus,
+                spoilerFree = spoilerFree,
                 trickplay = { pos ->
                     state.trickplay?.let { TrickplayThumb(it, pos, vm.api, vm.authorizationHeader, sheets) }
                 },
@@ -496,7 +589,7 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         // A notice takes the clock's corner.
         if (overlayVisible && state.notice == null) PlayerClock()
         // Not over the error panel: next-up buttons there would sit frozen (the countdown runs on playback position).
-        if (panel == null && post == null && prompt == null && state.error == null) {
+        if (!covered && state.error == null) {
             SegmentPills(state, focused = focus == PlayerFocus.PILL, nextUp = nextUp, overlayVisible = overlayVisible)
         }
         panel?.let { EpisodesPanelView(it, episodesRow, episodeFocus) }
@@ -505,28 +598,37 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         if (state.loading || (buffering && state.error == null && post?.ended != true && prompt == null)) LoadingBadge(state.loading)
         state.notice?.let { Notice(it) }
         state.error?.let { ErrorPanel(it) }
-        if (menuOpen) TrackMenu(state, subtitleOptions, menuColumn, menuRow)
+        when (menu) {
+            PlayerMenu.TRACKS -> TrackMenu(state, trackFocus)
+            PlayerMenu.CHAPTERS -> ChaptersPanelView(state.chapters, chapterFocus, chapterPlaying, spoilerFree, chapterFrames)
+            PlayerMenu.SETTINGS -> SettingsPanelView(settingLines, settingFocus)
+            null -> Unit
+        }
         streamInfo?.let { StreamInfoPanel(it) }
     }
 }
 
 private const val SCRUB_COMMIT_MS = 800L
 private const val OVERLAY_HIDE_MS = 5_000L
+private const val CHAPTER_POLL_MS = 500L
+
+/** Next and previous chapter (see [ChapterNav.jump]). */
+private val CHANNEL_KEYS = setOf(AndroidKey.KEYCODE_CHANNEL_UP, AndroidKey.KEYCODE_CHANNEL_DOWN)
 
 private val HANDLED_KEYS = setOf(
     AndroidKey.KEYCODE_DPAD_LEFT, AndroidKey.KEYCODE_DPAD_RIGHT, AndroidKey.KEYCODE_DPAD_UP, AndroidKey.KEYCODE_DPAD_DOWN,
     AndroidKey.KEYCODE_DPAD_CENTER, AndroidKey.KEYCODE_ENTER, AndroidKey.KEYCODE_NUMPAD_ENTER, AndroidKey.KEYCODE_BACK,
     AndroidKey.KEYCODE_INFO, AndroidKey.KEYCODE_CAPTIONS,
-)
+) + CHANNEL_KEYS
 
 /**
- * The video: a SurfaceView (needed for HDR/Dolby Vision) sized to the picture's aspect ratio, black
+ * The video: a SurfaceView (needed for HDR/Dolby Vision) sized to the picture (see [PictureSizing]), black
  * until the first frame is drawn. The frame-rate "Always" mode sets the window's preferred display
  * mode while the player is open. The screen stays on while the video plays (see [rememberKeepScreenOn]).
- * [mini]: over the credits the film shrinks into the top-right corner and keeps playing.
+ * [mini]: over the credits the film shrinks into the top-right corner, whole, and keeps playing.
  */
 @Composable
-private fun VideoSurface(controller: PlaybackController, aspect: Float, firstFrame: Boolean, mini: Boolean) {
+private fun VideoSurface(controller: PlaybackController, aspect: Float, pictureSize: PictureSize, firstFrame: Boolean, mini: Boolean) {
     val window = LocalActivity.current?.window
     val mode by controller.preferredDisplayMode.collectAsStateWithLifecycle()
     LaunchedEffect(window, mode) { window?.setPreferredDisplayMode(mode) }
@@ -538,13 +640,13 @@ private fun VideoSurface(controller: PlaybackController, aspect: Float, firstFra
         contentAlignment = BiasAlignment(horizontalBias = t, verticalBias = -t),
     ) {
         Box(Modifier.fillMaxSize(1f - (1f - CREDITS_VIDEO_FRACTION) * t), contentAlignment = Alignment.Center) {
-            VideoView(controller, aspect, firstFrame)
+            VideoView(controller, aspect, pictureSize, mini = t, firstFrame)
         }
     }
 }
 
 @Composable
-private fun VideoView(controller: PlaybackController, aspect: Float, firstFrame: Boolean) {
+private fun VideoView(controller: PlaybackController, aspect: Float, pictureSize: PictureSize, mini: Float, firstFrame: Boolean) {
     val keepScreenOn = rememberKeepScreenOn(controller.player)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         AndroidView(
@@ -555,10 +657,23 @@ private fun VideoView(controller: PlaybackController, aspect: Float, firstFrame:
             // FLAG_KEEP_SCREEN_ON); dropped with the view when the player closes.
             update = { view -> view.keepScreenOn = keepScreenOn },
             onRelease = { view -> controller.detachSurface(view.holder) },
-            modifier = Modifier.aspectRatio(aspect.coerceIn(0.5f, 4f)),
+            modifier = Modifier.pictureSize(pictureSize, aspect, mini),
         )
         if (!firstFrame) Box(Modifier.fillMaxSize().background(Color.Black))
     }
+}
+
+/**
+ * Centres the view at its [PictureSizing] size, which for Zoom sticks out of the screen on purpose.
+ * Shrinking into the corner ([mini] 0…1) ends at the whole picture, so nothing spills out of there.
+ */
+private fun Modifier.pictureSize(size: PictureSize, aspect: Float, mini: Float): Modifier = layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    fun of(size: PictureSize) = PictureSizing.of(size, aspect, width.toFloat(), height.toFloat())
+    val picture = lerp(of(size), of(PictureSize.FIT), mini)
+    val view = measurable.measure(Constraints.fixed(picture.width.roundToInt(), picture.height.roundToInt()))
+    layout(width, height) { view.place((width - view.width) / 2, (height - view.height) / 2) }
 }
 
 private fun android.view.Window.setPreferredDisplayMode(id: Int) {
@@ -575,6 +690,7 @@ private fun BoxScope.PlayerOverlayHost(
     playing: Boolean,
     scrubTarget: Long?,
     focus: PlayerFocus,
+    spoilerFree: Boolean,
     trickplay: @Composable (Long) -> Unit,
 ) {
     var position by remember(player) { mutableLongStateOf(player.currentPosition) }
@@ -591,6 +707,9 @@ private fun BoxScope.PlayerOverlayHost(
         playing = playing,
         scrubbing = scrubTarget != null,
         focus = focus,
+        chapterName = scrubTarget?.let {
+            ChapterNav.name(state.chapters, ChapterNav.indexAt(state.chapters, it), ChapterNav.indexAt(state.chapters, position), spoilerFree)
+        },
         trickplay = trickplay,
     )
 }

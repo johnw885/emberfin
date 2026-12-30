@@ -64,11 +64,17 @@ class AppNavigator(
     fun details(itemId: String) = nav.navigate(DetailsRoute(itemId))
     fun person(personId: String) = nav.navigate(PersonRoute(personId))
     fun folder(id: String, title: String) = nav.navigate(FolderRoute(id, title))
-    fun play(itemId: String, startMs: Long = PlayerArgs.RESUME, queue: List<String> = emptyList(), shuffle: Boolean = false) {
+    fun play(
+        itemId: String,
+        startMs: Long = PlayerArgs.RESUME,
+        queue: List<String> = emptyList(),
+        shuffle: Boolean = false,
+        mediaSourceId: String? = null,
+    ) {
         // One decoder/audio focus at a time: the billboard's trailer and theme music stop before the player opens.
         preview?.release()
         themeMusic?.stopNow()
-        nav.navigate(PlayerRoute(itemId, startMs, queue, shuffle = shuffle))
+        nav.navigate(PlayerRoute(itemId, startMs, queue, shuffle = shuffle, mediaSourceId = mediaSourceId))
     }
     fun search() = nav.navigate(SearchRoute) { launchSingleTop = true }
     fun settings() = nav.navigate(SettingsRoute) { launchSingleTop = true }
@@ -231,6 +237,7 @@ fun EmberfinNavHost(
                     queue = r.queue,
                     audioIndex = r.audio.takeIf { it != PlayerRoute.NO_INDEX },
                     subtitleIndex = r.subtitle.takeIf { it != PlayerRoute.NO_INDEX },
+                    mediaSourceId = r.mediaSourceId,
                     shuffle = r.shuffle,
                 ),
                 onExit = { if (onTop()) nav.popBackStack() },
