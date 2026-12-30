@@ -51,6 +51,7 @@ import com.johnw.emberfin.ui.EmberfinType
 import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.shell.LibraryViews
 import com.johnw.emberfin.shell.isFolderKind
+import com.johnw.emberfin.shell.openInfo
 import com.johnw.emberfin.shell.openItem
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -142,7 +143,7 @@ fun FolderScreen(
     BackHandler { nav.back() }
     RefreshOnUserData(vm.loaded, vm::refresh)
     Box(Modifier.fillMaxSize().background(Emberfin.colors.background)) {
-        ItemMenuHost(vm.session, onOpen = { openItem(nav, it) }, onChanged = { vm.refresh() }, loaded = { vm.loaded }) {
+        ItemMenuHost(vm.session, onInfo = { openInfo(nav, it) }, onChanged = { vm.refresh() }, loaded = { vm.loaded }) {
             GridScreen(vm, onOpen = { openItem(nav, it) }, onPlay = { openItem(nav, it) }, top = 36.dp)
         }
     }

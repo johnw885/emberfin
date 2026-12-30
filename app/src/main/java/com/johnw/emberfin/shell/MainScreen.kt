@@ -152,7 +152,8 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     // Bumped to make the visible tab reload (Retry, the server coming back, a change from the
     // tile menu). Changes to watched state, resume points or My List (here, in the player or on
     // another client) reload a tab through RefreshOnUserData instead.
-    val reload = remember { mutableIntStateOf(0) }
+    // Saved like what [ReloadOn] has seen, or after another screen it would count up from 0 again.
+    val reload = rememberSaveable { mutableIntStateOf(0) }
     val bumpReload = remember { { vm.refreshViews(); reload.intValue += 1 } }
     LaunchedEffect(unreachable) {
         if (unreachable) {
@@ -185,6 +186,7 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
             open = { item -> openItem(nav, item) },
             play = { item -> playItem(nav, item) },
             toggleList = {},
+            info = { item -> openInfo(nav, item) },
         )
     }
 
@@ -203,7 +205,7 @@ fun MainScreen(nav: AppNavigator, vm: MainViewModel = koinViewModel()) {
     Box(Modifier.fillMaxSize().onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) untouched.value = false; false }) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabAlpha.value }.onFocusChanged { contentFocused.value = it.hasFocus }) {
         CompositionLocalProvider(LocalAutoFocus provides autoFocus) {
-        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onOpen = actions.open, onChanged = bumpReload, loaded = { loadedRef.current }) {
+        com.johnw.emberfin.browse.ItemMenuHost(vm.session, onInfo = actions.info, onChanged = bumpReload, loaded = { loadedRef.current }) {
         holder.SaveableStateProvider(current.name) {
             when (current) {
                 Tab.Home -> {
@@ -323,6 +325,11 @@ internal fun playTarget(item: BaseItemDto): OpenTarget =
 /** Movies, series, seasons, episodes and collections open Details, folders open; home videos play straight away. */
 fun openItem(nav: AppNavigator, item: BaseItemDto) = go(nav, item, openTarget(item))
 
+/** Where "More info" goes: the item's page, also for what would play straight away. */
+internal fun infoTarget(item: BaseItemDto): OpenTarget = openTarget(item).takeIf { it != OpenTarget.Player } ?: OpenTarget.Details
+
+fun openInfo(nav: AppNavigator, item: BaseItemDto) = go(nav, item, infoTarget(item))
+
 private fun playItem(nav: AppNavigator, item: BaseItemDto) = go(nav, item, playTarget(item))
 
 private fun go(nav: AppNavigator, item: BaseItemDto, target: OpenTarget) {
@@ -334,7 +341,7 @@ private fun go(nav: AppNavigator, item: BaseItemDto, target: OpenTarget) {
     }
 }
 
-private fun BrowseActions.withList(toggle: (BaseItemDto) -> Unit) = BrowseActions(open, play, toggle)
+private fun BrowseActions.withList(toggle: (BaseItemDto) -> Unit) = copy(toggleList = toggle)
 
 /** Runs [refresh] once for each new [tick], not again every time its tab is shown. */
 @Composable

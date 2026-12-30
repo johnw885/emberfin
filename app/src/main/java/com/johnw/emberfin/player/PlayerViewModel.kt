@@ -223,6 +223,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     /** Skip markers, what's next and "More like this" for the current item (see [loadExtras]). */
     private var extrasJob: Job? = null
     private var fallbackInProgress = false
+    /** Track picks that need a new stream, to remember for the series once it plays (see [rememberTracks]). */
+    private var pendingAudio: Int? = null
+    private var pendingSubtitle: Int? = null
     /** Set once this item's container turned out unreadable here: track changes start from this step, not from direct play again. */
     private var containerStep: FallbackPolicy.FallbackStep? = null
 
@@ -298,6 +301,9 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private fun play(itemId: UUID, startMs: Long, audioIndex: Int? = null, subtitleIndex: Int? = null, mediaSourceId: String? = null) {
         loadJob?.cancel()
         extrasJob?.cancel()
+        fallbackInProgress = false
+        pendingAudio = null
+        pendingSubtitle = null
         streamInfoPanel.resetStats()
         segments = null
         next = null
@@ -561,15 +567,15 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         // The track that's already playing: nothing to switch, and asking the server would only restart the stream.
         if (index == _state.value.selectedAudio) return rememberTracks(audio = index)
         if (controller.selectAudio(index)) {
-            cancelTrackChange()
             _state.update { it.copy(selectedAudio = index) }
+            pendingAudio = null
             rememberTracks(audio = index)
+            onPickedInStream()
         } else {
             _state.update { it.copy(selectedAudio = index) }
             renegotiate(
                 tier = containerStep?.tier ?: PlaybackTier.DIRECT_PLAY,
                 hlsContainer = containerStep?.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
-                audio = index,
                 rememberAudio = index,
             )
         }
@@ -579,26 +585,31 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         if (index != null && _state.value.subtitleTracks.none { it.index == index }) return
         if (index == _state.value.selectedSubtitle) return rememberTracks(subtitle = index ?: -1)
         if (controller.selectSubtitle(index)) {
-            cancelTrackChange()
             _state.update { it.copy(selectedSubtitle = index) }
+            pendingSubtitle = null
             rememberTracks(subtitle = index ?: -1)
+            onPickedInStream()
         } else {
             _state.update { it.copy(selectedSubtitle = index) }
             renegotiate(
                 tier = containerStep?.tier ?: PlaybackTier.DIRECT_PLAY,
                 hlsContainer = containerStep?.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
-                subtitle = index ?: -1,
                 rememberSubtitle = index ?: -1,
             )
         }
     }
 
-    /** A pick the current stream carries replaces one that's still waiting for the server. */
-    private fun cancelTrackChange() {
+    /**
+     * The current stream carries the track just picked, so a pick of the same kind that's still
+     * waiting for the server is off. Anything else that waits (the other kind of track, the
+     * quality) is still wanted: ask for it again, now with this track.
+     */
+    private fun onPickedInStream() {
         if (fallbackInProgress) return
         loadJob?.cancel()
-        // The new quality is still wanted, now with the track just picked.
-        if (quality != streamQuality) applyQuality()
+        val picked = _state.value
+        val trackWaits = picked.selectedAudio != controller.audioIndex || picked.selectedSubtitle != controller.subtitleIndex
+        if (trackWaits || quality != streamQuality) applyQuality(streamPending = trackWaits)
     }
 
     /** The quality from now on until the player closes, in bits/s (one of [PlaybackSettings.BITRATE_OPTIONS]); null = the TV's setting. */
@@ -609,16 +620,11 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         _state.update { it.copy(quality = picked) }
         // While a title loads there's no stream to change yet: [play] applies it once there is.
         if (_state.value.loading) return
-        // The state has the tracks last picked, also ones still waiting for the server.
-        applyQuality(_state.value.selectedAudio, _state.value.selectedSubtitle, streamPending = loadJob?.isActive == true)
+        applyQuality(streamPending = loadJob?.isActive == true)
     }
 
     /** [streamPending]: another stream is on its way, made with the old quality, so it must be replaced in any case. */
-    private fun applyQuality(
-        audio: Int? = controller.audioIndex,
-        subtitle: Int? = controller.subtitleIndex,
-        streamPending: Boolean = false,
-    ) {
+    private fun applyQuality(streamPending: Boolean = false) {
         val plan = controller.plan ?: return
         if (!streamPending && !SessionQuality.needsNewStream(plan, maxBitrate())) {
             streamQuality = quality
@@ -627,9 +633,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         renegotiate(
             tier = containerStep?.tier ?: PlaybackTier.DIRECT_PLAY,
             hlsContainer = containerStep?.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
-            audio = audio,
-            subtitle = subtitle ?: -1,
-            failure = "Couldn't change the quality",
+            failure = if (quality != streamQuality) "Couldn't change the quality" else "Couldn't change the track",
         )
     }
 
@@ -646,8 +650,8 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
             audio = null,
             subtitle = null,
             tracks = TrackPreference(
-                audio = controller.audioIndex?.let { TrackMemory.audioFrom(plan.streams, it) },
-                subtitle = TrackMemory.subtitleFrom(plan.streams, controller.subtitleIndex),
+                audio = _state.value.selectedAudio?.let { TrackMemory.audioFrom(plan.streams, it) },
+                subtitle = TrackMemory.subtitleFrom(plan.streams, _state.value.selectedSubtitle),
             ),
             newVersion = source,
             failure = "Couldn't change the version",
@@ -676,6 +680,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
 
     /** Saves the user's track choice for the series, so its other episodes start the same way. */
     private fun rememberTracks(audio: Int? = null, subtitle: Int? = null) {
+        if (audio == null && subtitle == null) return
         val item = item?.takeIf { it.type == BaseItemKind.EPISODE } ?: return
         val seriesId = item.seriesId?.toString() ?: return
         val streams = controller.plan?.streams ?: return
@@ -741,12 +746,15 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
     private fun streamIsCurrent(plan: StreamPlan?): Boolean =
         !_state.value.loading && plan != null && plan.itemId == queue.current && plan.itemId == controller.plan?.itemId
 
-    /** Asks the server for a new stream of the same item at the current position. */
+    /**
+     * Asks the server for a new stream of the same item at the current position. The state has the
+     * tracks last picked, also ones that were still waiting for the server.
+     */
     private fun renegotiate(
         tier: PlaybackTier? = null,
         hlsContainer: String? = null,
-        audio: Int? = controller.audioIndex,
-        subtitle: Int? = controller.subtitleIndex ?: -1,
+        audio: Int? = _state.value.selectedAudio,
+        subtitle: Int? = _state.value.selectedSubtitle ?: -1,
         notice: String? = null,
         rememberAudio: Int? = null,
         rememberSubtitle: Int? = null,
@@ -758,8 +766,10 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         // A late track change or error for the previous item must not cancel the next one's load.
         if (!streamIsCurrent(current)) return
         val item = item?.takeIf { it.id == current.itemId } ?: return
-        val playerPosition = controller.player.currentPosition
-        val position = if (newVersion == null) playerPosition else MediaVersions.startIn(playerPosition, newVersion.runTimeTicks)
+        fun position() = controller.player.currentPosition.let { if (newVersion == null) it else MediaVersions.startIn(it, newVersion.runTimeTicks) }
+        // Track indexes differ between versions: a pick made in the old one can't be looked up in the new.
+        pendingAudio = if (newVersion != null) null else rememberAudio ?: pendingAudio
+        pendingSubtitle = if (newVersion != null) null else rememberSubtitle ?: pendingSubtitle
         val prevAudio = controller.audioIndex
         val prevSubtitle = controller.subtitleIndex
         loadJob?.cancel()
@@ -776,20 +786,20 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                         mediaSourceId = newVersion?.id ?: current.mediaSourceId,
                         audioStreamIndex = audio,
                         subtitleStreamIndex = subtitle,
-                        startPositionMs = position,
+                        startPositionMs = position(),
                         trackPreference = tracks,
                         hlsContainer = hlsContainer ?: current.hlsContainer ?: DeviceProfileBuilder.DEFAULT_HLS_CONTAINER,
                     ),
                 )
                 val (title, sub) = titles(item)
-                controller.load(plan, position, title, sub, playWhenReady = controller.wantsToPlay)
+                // The old stream played on while the server answered, and the user may have jumped.
+                controller.load(plan, position(), title, sub, playWhenReady = controller.wantsToPlay)
                 streamQuality = askedQuality
                 _state.update { it.copy(notice = notice ?: it.notice, error = null).withTracks(plan) }
                 if (newVersion != null) onVersionChanged(item, plan)
-                if (rememberAudio != null || rememberSubtitle != null) {
-                    rememberTracks(audio = rememberAudio, subtitle = rememberSubtitle)
-                }
+                rememberTracks(audio = pendingAudio, subtitle = pendingSubtitle)
             } catch (e: CancellationException) {
+                // What cancelled this loads a stream itself, and goes on with what was pending.
                 throw e
             } catch (e: Exception) {
                 logError(PlaybackErrorRecord.LOAD_FAILED, e, current, ErrorOutcome.SHOWN)
@@ -801,9 +811,10 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
                 } else {
                     _state.update { it.copy(error = playLoadError(e), segment = SegmentUi.None) }
                 }
-            } finally {
-                fallbackInProgress = false
             }
+            fallbackInProgress = false
+            pendingAudio = null
+            pendingSubtitle = null
         }
     }
 
@@ -888,6 +899,11 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         }
         renegotiate(tier = step.tier, hlsContainer = step.hlsContainer, notice = notice)
     }
+
+    override fun onSubtitlesLate() = _state.update { it.copy(notice = "The server is still preparing the subtitles") }
+
+    override fun onSubtitlesFailed() =
+        _state.update { it.copy(selectedSubtitle = null, notice = "Couldn't load the subtitles") }
 
     override fun onEnded() {
         // Ended before we know what's next (resumed right at the end, say): decide once we do.

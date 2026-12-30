@@ -112,8 +112,9 @@ internal fun onTrackMenuKey(
     when (code) {
         AndroidKey.KEYCODE_DPAD_UP -> onMove(focus.copy(row = (focus.row - 1).coerceAtLeast(0)))
         AndroidKey.KEYCODE_DPAD_DOWN -> onMove(if (focus.row < rows - 1) focus.copy(row = focus.row + 1) else focus.copy(timing = TimingRange.AUDIO_DELAY))
-        AndroidKey.KEYCODE_DPAD_LEFT -> onMove(TrackMenuFocus.on(0, state))
-        AndroidKey.KEYCODE_DPAD_RIGHT -> onMove(TrackMenuFocus.on(1, state))
+        // Only to the other column: at the edge the highlight stays on its row.
+        AndroidKey.KEYCODE_DPAD_LEFT -> if (focus.column != 0) onMove(TrackMenuFocus.on(0, state))
+        AndroidKey.KEYCODE_DPAD_RIGHT -> if (focus.column != 1) onMove(TrackMenuFocus.on(1, state))
         in OK_KEYS -> onPick()
     }
 }

@@ -120,6 +120,10 @@ class LibraryRepositoryTest {
         assertTrue(BaseItemKind.MUSIC_VIDEO in LibraryRepository.FavoriteKinds)
     }
 
+    @Test fun `My List shows collections, playlists and seasons added to it`() {
+        assertTrue(LibraryRepository.FavoriteKinds.containsAll(listOf(BaseItemKind.BOX_SET, BaseItemKind.PLAYLIST, BaseItemKind.SEASON)))
+    }
+
     @Test fun `sortOrders keeps tie-breaker SORT_NAME ascending when primary sort is descending`() {
         assertEquals(
             listOf(SortOrder.DESCENDING, SortOrder.ASCENDING),

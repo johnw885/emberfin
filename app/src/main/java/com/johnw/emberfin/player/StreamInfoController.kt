@@ -51,9 +51,16 @@ class StreamInfoController(
     private fun open() {
         job = scope.launch {
             var server: TranscodingInfo? = null
+            var shown: StreamPlan? = null
             var tick = 0
             while (isActive) {
                 val plan = controller.plan
+                if (plan !== shown) {
+                    // Another stream: what the server said was about the last one.
+                    shown = plan
+                    server = null
+                    tick = 0
+                }
                 // The server's view of our transcode (copy or encode, and why), every 5 s.
                 if (plan?.isTranscoding == true && !sessionsForbidden && tick % 5 == 0) {
                     server = serverTranscode() ?: server

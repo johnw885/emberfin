@@ -59,6 +59,21 @@ class TrackMenuTest {
         assertEquals(1, picked)
     }
 
+    @Test fun `Left and Right at the edge keep the row`() {
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(TrackMenuFocus(0, 0), focus)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(TrackMenuFocus(0, 0), focus)
+        // To the other column goes to its selected track.
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(TrackMenuFocus(1, 1), focus)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(TrackMenuFocus(1, 0), focus)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(TrackMenuFocus(0, 1), focus)
+    }
+
     @Test fun `Left and Right change the value, OK resets it`() {
         focus = TrackMenuFocus(timing = SUBTITLE_OFFSET)
         repeat(3) { press(KeyEvent.KEYCODE_DPAD_RIGHT) }
