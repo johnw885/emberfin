@@ -127,6 +127,11 @@ object EmberfinIcons {
         fill { moveTo(4f, 4f); lineTo(12f, 4f); lineTo(12f, 9f); lineTo(8f, 13.5f); lineTo(4f, 9f); close() }
     }
 
+    val Trash = icon("trash") {
+        stroke(2f) { moveTo(4f, 6.5f); lineTo(20f, 6.5f); moveTo(9f, 6.5f); lineTo(9f, 3.5f); lineTo(15f, 3.5f); lineTo(15f, 6.5f) }
+        stroke(2f) { moveTo(6f, 6.5f); lineTo(7f, 20.5f); lineTo(17f, 20.5f); lineTo(18f, 6.5f); moveTo(10.3f, 10.5f); lineTo(10.3f, 16.5f); moveTo(13.7f, 10.5f); lineTo(13.7f, 16.5f) }
+    }
+
     /** Two paths that swap places. */
     val Shuffle = icon("shuffle") {
         stroke(2.2f) {

@@ -24,7 +24,21 @@ data class ProfileLock(
      * and no PIN opens it. Signing in to the profile again clears this (see [AccountStore.upsertAndActivate]).
      */
     val unreadable: Boolean = false,
+    /**
+     * Whether this profile may delete titles from the server. Kept here and not in the app's
+     * settings: those are part of Google's backup and PINs aren't, so a restored TV would allow
+     * deleting without its [deleteLock].
+     */
+    val allowDelete: Boolean = false,
+    /** The PIN asked before every delete, with its own wrong-try counter. Separate from the profile's own PIN. */
+    val deleteLock: ProfileLock? = null,
 ) {
+    val canDelete: Boolean get() = allowDelete && !kids && !unreadable
+
+    val hasDeletePin: Boolean get() = deleteLock?.hasPin == true
+
+    fun withDeletePin(pin: String?): ProfileLock = copy(deleteLock = pin?.let { ProfileLock().withPin(it) })
+
     val hasPin: Boolean get() = unreadable || (pinHash != null && pinSalt != null)
 
     fun checkPin(pin: String): Boolean = !unreadable && hasPin && Pin.hash(pin, pinSalt!!) == pinHash

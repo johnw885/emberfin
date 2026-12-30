@@ -9,6 +9,7 @@ Plays movies, TV shows and home videos. Live TV, DVR and music aren't supported 
 • Spoiler-free mode: hides the picture and synopsis of episodes you haven't started
 • Shuffle a series, a collection or a playlist
 • Shows and Movies tabs with sorting and filters, details pages with seasons, episodes, cast and More Like This
+• Delete titles from your server, if you turn it on for a profile, with an optional PIN
 • Search with an on-screen keyboard or your remote's microphone
 
 <b>A player that gets the details right</b>

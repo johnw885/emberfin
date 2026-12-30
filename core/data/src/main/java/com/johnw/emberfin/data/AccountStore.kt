@@ -81,10 +81,25 @@ class AccountStore internal constructor(private val store: DataStore<Preferences
      */
     val locks: Flow<Map<String, ProfileLock>> = store.data.map(::locksIn)
 
-    suspend fun setLock(key: String, lock: ProfileLock) {
+    suspend fun setLock(key: String, lock: ProfileLock) = updateLock(key) { lock }
+
+    /** Changes one profile's lock in a single step, so parts of it that change elsewhere aren't overwritten. */
+    suspend fun updateLock(key: String, change: (ProfileLock) -> ProfileLock) {
         store.edit { p ->
+            val lock = change(locksIn(p)[key] ?: ProfileLock())
             saveLocks(p, if (lock == ProfileLock()) locksIn(p) - key else locksIn(p) + (key to lock))
         }
+    }
+
+    /** See [SessionManager.tryDeletePin]. Without a delete PIN nothing is accepted. */
+    suspend fun tryDeletePin(key: String, pin: String, now: Long): PinGuard.Outcome {
+        var outcome: PinGuard.Outcome? = null
+        updateLock(key) { lock ->
+            val result = PinGuard.attempt(lock.deleteLock ?: ProfileLock(), pin, now)
+            outcome = result
+            if (lock.deleteLock == null) lock else lock.copy(deleteLock = result.lock)
+        }
+        return outcome!!
     }
 
     /** The saved profiles: empty when there are none yet, null when the text can't be read. */

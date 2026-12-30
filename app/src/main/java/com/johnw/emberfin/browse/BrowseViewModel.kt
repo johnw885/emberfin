@@ -9,6 +9,7 @@ import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.data.isUnreachable
 import com.johnw.emberfin.data.runCatchingCancellable
+import com.johnw.emberfin.data.without
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -30,6 +31,12 @@ internal fun collapseRows(rawRows: List<RawRow>, membership: Map<UUID, BaseItemD
         else raw.row.copy(items = CollectionGrouping.collapse(raw.row.items, membership, min))
     }
 
+/** The rows without a deleted title; a row it leaves empty goes too. */
+internal fun List<RowUi>.withoutTitle(id: UUID): List<RowUi> = mapNotNull { row ->
+    val left = row.items.without(id)
+    if (left.size == row.items.size) row else row.copy(items = left).takeIf { left.isNotEmpty() }
+}
+
 /**
  * What every browse screen shares: the hero's full-item lookups (for badges), My List toggling,
  * the saved focus position, and one refresh at a time that remembers the [UserDataVersion] it
@@ -45,6 +52,18 @@ abstract class BrowseViewModel(
     /** The user-data version the screen shows (see [RefreshOnUserData]). */
     val loaded = UserDataVersion.Loaded()
     private var refreshJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            library.deletions.collect { id ->
+                rawRows = rawRows.mapNotNull { raw -> listOf(raw.row).withoutTitle(id).firstOrNull()?.let { raw.copy(row = it) } }
+                onDeleted(id)
+            }
+        }
+    }
+
+    /** [id] was deleted from the server: take it off the screen now. The refresh that follows brings the rest. */
+    protected abstract fun onDeleted(id: UUID)
 
     /**
      * Runs [block] as the screen's refresh: a newer refresh cancels an older one still running,

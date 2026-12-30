@@ -80,11 +80,58 @@ object ItemFormat {
 
     /** The confirmation for marking a whole series or season. */
     fun markAllQuestion(item: BaseItemDto, played: Boolean): String {
-        val what = if (item.type == BaseItemKind.SEASON) {
-            listOfNotNull(item.seriesName, item.name).joinToString(" · ")
-        } else item.name.orEmpty()
+        val what = containerName(item)
         return "Mark every episode of $what as ${if (played) "unwatched" else "watched"}?"
     }
+
+    private fun containerName(item: BaseItemDto): String =
+        if (item.type == BaseItemKind.SEASON) listOfNotNull(item.seriesName, item.name).joinToString(" · ") else item.name.orEmpty()
+
+    /** The kinds that can be deleted from the server. Never a collection, playlist or folder. */
+    fun canDelete(item: BaseItemDto): Boolean = item.type in Deletable
+
+    /** "Delete Yesterday (2019)?" */
+    fun deleteQuestion(item: BaseItemDto): String {
+        val what = when (item.type) {
+            BaseItemKind.SERIES -> "the whole show ${item.name.orEmpty()}"
+            BaseItemKind.SEASON -> containerName(item)
+            BaseItemKind.EPISODE -> listOfNotNull(item.seriesName, episodeCode(item), item.name).joinToString(" · ")
+            BaseItemKind.MOVIE -> item.name.orEmpty() + item.productionYear?.takeUnless { item.name.orEmpty().endsWith("($it)") }?.let { " ($it)" }.orEmpty()
+            else -> item.name.orEmpty()
+        }
+        return "Delete $what?"
+    }
+
+    /** What the delete takes with it. [item] is the full item: its versions, sizes and episode count. */
+    fun deleteMessage(item: BaseItemDto): String {
+        val sources = item.mediaSources.orEmpty()
+        // A movie's whole folder goes, so all its versions do.
+        val versions = if (item.type == BaseItemKind.MOVIE) sources else sources.take(1)
+        val size = fileSize(versions.sumOf { it.size ?: 0L })?.let { " ($it)" }.orEmpty()
+        val episodes = if (isEpisodeContainer(item)) item.recursiveItemCount ?: 0 else 0
+        val what = when {
+            episodes == 1 -> "1 episode"
+            episodes > 1 -> "all $episodes episodes"
+            isEpisodeContainer(item) -> "every file in it"
+            versions.size > 1 -> "all ${versions.size} versions$size"
+            else -> "the files$size"
+        }
+        return "This removes $what from the server for good. It can't be undone."
+    }
+
+    /** Why the server won't delete [item]. */
+    fun deleteRefused(item: BaseItemDto): String =
+        if (item.type == BaseItemKind.SEASON && item.path == null) {
+            "This season has no folder of its own on the server, so it can't be deleted by itself. Delete its episodes one by one, or the whole show."
+        } else "The server doesn't allow this profile to delete it."
+
+    private fun fileSize(bytes: Long): String? = when {
+        bytes <= 0 -> null
+        bytes >= 1_073_741_824L -> "%.1f GB".format(bytes / 1_073_741_824.0)
+        else -> "${(bytes / 1_048_576L).coerceAtLeast(1)} MB"
+    }
+
+    private val Deletable = setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.SEASON, BaseItemKind.EPISODE, BaseItemKind.VIDEO)
 
     private val Markable = setOf(BaseItemKind.MOVIE, BaseItemKind.EPISODE, BaseItemKind.SERIES, BaseItemKind.SEASON, BaseItemKind.VIDEO)
 

@@ -85,7 +85,14 @@ import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PersonKind
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.johnw.emberfin.browse.DeleteDialogs
+import com.johnw.emberfin.browse.applyItemMenuChange
+import com.johnw.emberfin.browse.rememberDeleteAllowed
+import com.johnw.emberfin.browse.rememberDeleteFlow
+import com.johnw.emberfin.data.UserDataVersion
+import org.koin.compose.koinInject
 
 /**
  * Details: backdrop, logo, metadata and badges, synopsis, [Play/Resume] [Restart] [Trailer]
@@ -109,15 +116,25 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
     com.johnw.emberfin.browse.RefreshOnUserData(vm.loaded, vm::load)
     LaunchedEffect(title != null) { if (title != null) runCatching { restore.requestFocus() } }
     ThemeMusicEffect(title, vm.session)
+    // Deleted: leave, also when this page was further down the back stack.
+    LaunchedEffect(state.deleted) { if (state.deleted) nav.back() }
+    // The focused tile was deleted: its neighbour (or Play) takes the focus.
+    LaunchedEffect(state.refocus) {
+        if (state.refocus == null) return@LaunchedEffect
+        delay(48)
+        runCatching { if (state.refocus == "play") listState.scrollToItem(0); restore.requestFocus() }
+        vm.refocused()
+    }
 
     fun Modifier.track(key: String): Modifier =
-        this.then(if (key == vm.focusKey) Modifier.focusRequester(restore) else Modifier)
+        this.then(if (key == (state.refocus ?: vm.focusKey)) Modifier.focusRequester(restore) else Modifier)
             .onFocusChanged { if (it.isFocused) vm.focusKey = key }
 
     // The page fades in once the title has loaded, instead of popping in.
     val shown = animateFloatAsState(if (title != null) 1f else 0f, androidx.compose.animation.core.tween(300), label = "details-in")
 
     Box(Modifier.fillMaxSize().background(Emberfin.colors.background).graphicsLayer { alpha = if (title == null) 1f else shown.value }) {
+        if (state.deleted) return@Box
         if (title == null) {
             state.error?.let { Text(it, style = EmberfinType.body, color = Emberfin.colors.error, modifier = Modifier.padding(48.dp)) }
             return@Box
@@ -160,7 +177,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                     played = ItemFormat.played(ep),
                                     onLongClick = com.johnw.emberfin.browse.itemMenuAction(ep),
                                     onClick = { playItem(ep.id.toString(), PlayerArgs.RESUME, emptyList()) },
-                                    modifier = m.track("ep:${ep.id}"),
+                                    modifier = m.track(DetailsKeys.episode(ep)),
                                 )
                             }
                         }
@@ -177,7 +194,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                     art = spoilers.poster(api, c), title = ItemFormat.title(c),
                                     progress = ItemFormat.progress(c), played = ItemFormat.played(c),
                                     onLongClick = com.johnw.emberfin.browse.itemMenuAction(c),
-                                    onClick = { com.johnw.emberfin.shell.openItem(nav, c) }, modifier = m.track("child:${c.playlistItemId ?: "${c.id}-$idx"}"),
+                                    onClick = { com.johnw.emberfin.shell.openItem(nav, c) }, modifier = m.track(DetailsKeys.child(c, idx)),
                                 )
                             }
                         }
@@ -192,7 +209,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                                 PosterTile(
                                     art = ItemFormat.poster(api, s), title = ItemFormat.title(s), played = ItemFormat.played(s),
                                     onLongClick = com.johnw.emberfin.browse.itemMenuAction(s),
-                                    onClick = { nav.details(s.id.toString()) }, modifier = m.track("sim:${s.id}"),
+                                    onClick = { nav.details(s.id.toString()) }, modifier = m.track(DetailsKeys.similar(s)),
                                 )
                             }
                         }
@@ -352,6 +369,9 @@ private fun Header(
             )
             RateButton(state.thumbs, vm::setThumbs, track("rate"))
             if (ItemFormat.canMarkPlayed(title)) WatchedButton(title, state.played, vm::setPlayed, track("watched"))
+            if (rememberDeleteAllowed(vm.session) && ItemFormat.canDelete(title)) {
+                DeleteButton(vm, title, state.seasons.getOrNull(state.seasonIndex)?.takeIf { state.seasons.size > 1 }, track("delete"))
+            }
         }
         // "Ends at 10:42 PM" under Play/Resume, from what's left to watch.
         target?.let { EndsAt.remainingMs(it, resume = (it.userData?.playbackPositionTicks ?: 0) > 0 && ItemFormat.progress(it) != null) }?.let { left ->
@@ -417,6 +437,28 @@ private fun WatchedButton(title: BaseItemDto, played: Boolean, onSet: (Boolean) 
             onDismiss = { confirm = false },
         )
     }
+}
+
+/** Deletes the title from the server. With several seasons it first asks: the open [season], or the whole show. */
+@Composable
+private fun DeleteButton(vm: DetailsViewModel, title: BaseItemDto, season: BaseItemDto?, modifier: Modifier) {
+    val versions: UserDataVersion = koinInject()
+    val flow = rememberDeleteFlow(vm.session) { applyItemMenuChange(versions, vm.loaded, onChanged = { if (!vm.state.value.deleted) vm.load() }) }
+    var choosing by remember { mutableStateOf(false) }
+    ActionButton("Delete", icon = EmberfinIcons.Trash, onClick = { if (season != null) choosing = true else flow.start(title) }, modifier = modifier)
+    if (choosing && season != null) {
+        ChoiceDialog(
+            title = "Delete from ${title.name.orEmpty()}",
+            options = listOf(season.name ?: "This season", "The whole show", "Cancel"),
+            selected = -1,
+            onPick = { i ->
+                choosing = false
+                if (i == 0) flow.start(season) else if (i == 1) flow.start(title)
+            },
+            onDismiss = { choosing = false },
+        )
+    }
+    DeleteDialogs(flow)
 }
 
 /** Netflix-style rating: one button showing the current rating; OK opens the three choices. */

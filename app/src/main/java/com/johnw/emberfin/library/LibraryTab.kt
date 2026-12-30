@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.Text
 import com.johnw.emberfin.browse.Billboard
+import com.johnw.emberfin.browse.withoutTitle
+import com.johnw.emberfin.data.without
 import com.johnw.emberfin.browse.BrowseActions
 import com.johnw.emberfin.browse.BrowseLayout
 import com.johnw.emberfin.browse.BrowseViewModel
@@ -77,6 +79,12 @@ object GridPaging {
     fun append(g: GridState, page: Page): GridState {
         val items = (g.items + page.items).distinctBy { it.id }
         return g.copy(items = items, total = if (items.size == g.items.size) items.size else page.total, loading = false)
+    }
+
+    /** After [id] was deleted. */
+    fun without(g: GridState, id: UUID): GridState {
+        val items = g.items.without(id)
+        return g.copy(items = items, total = (g.total - (g.items.size - items.size)).coerceAtLeast(0))
     }
 
     /** After a page failed: not loading any more, so the next near-end tries again. */
@@ -212,6 +220,11 @@ class LibraryTabViewModel(
         cached.rows.filter { it.key.startsWith("genre/") }.forEach {
             library.seedDaily(session.account.key, dailyKey(it.key), day.toEpochDay(), it.items.map { item -> item.id })
         }
+    }
+
+    override fun onDeleted(id: UUID) = _state.update { st ->
+        val rows = st.rows.withoutTitle(id)
+        st.copy(rows = rows, billboard = Billboard.afterDelete(st.billboard, id, rows), grid = GridPaging.without(st.grid, id))
     }
 
     override fun onError(e: Exception) {

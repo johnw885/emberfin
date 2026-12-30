@@ -113,6 +113,15 @@ class SessionManager(
 
     suspend fun setLock(account: Account, lock: ProfileLock) = store.setLock(account.key, lock)
 
+    suspend fun updateLock(account: Account, change: (ProfileLock) -> ProfileLock) = store.updateLock(account.key, change)
+
+    /**
+     * Checks the delete PIN through [PinGuard] and saves the new attempt counter in the same step.
+     * Closing the PIN pad meanwhile doesn't stop it, so a wrong try always counts.
+     */
+    suspend fun tryDeletePin(account: Account, pin: String, now: Long = System.currentTimeMillis()): PinGuard.Outcome =
+        withContext(NonCancellable) { store.tryDeletePin(account.key, pin, now) }
+
     /**
      * A session for background work that has no UI to pick a profile (the screensaver): the active
      * one, or else the most recently used profile without a PIN (a PIN-locked profile's titles

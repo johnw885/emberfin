@@ -7,6 +7,8 @@ import com.johnw.emberfin.data.Account
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.ApiHealth
 import com.johnw.emberfin.data.AuthRepository
+import com.johnw.emberfin.data.PinGuard
+import com.johnw.emberfin.data.ProfileLock
 import com.johnw.emberfin.data.ServerRepository
 import com.johnw.emberfin.data.SessionManager
 import com.johnw.emberfin.playback.AudioOutputMode
@@ -131,6 +133,20 @@ class SettingsViewModel(
     fun update(change: (AppSettings) -> AppSettings) {
         viewModelScope.launch { store.update(account.key, change) }
     }
+
+    /** The profile's own lock: whether it may delete titles, and the delete PIN. */
+    val lock: StateFlow<ProfileLock> = sessions.lock(account).stateIn(viewModelScope, SharingStarted.Eagerly, ProfileLock())
+
+    fun toggleAllowDelete() {
+        viewModelScope.launch { sessions.updateLock(account) { it.copy(allowDelete = !it.allowDelete) } }
+    }
+
+    /** Sets the delete PIN; null removes it. */
+    fun setDeletePin(pin: String?) {
+        viewModelScope.launch { sessions.updateLock(account) { it.withDeletePin(pin) } }
+    }
+
+    suspend fun tryDeletePin(pin: String): PinGuard.Outcome = sessions.tryDeletePin(account, pin)
 
     /** Approves another device's Quick Connect code as this profile. Null when approved, else the error to show. */
     suspend fun approveQuickConnect(code: String): String? = auth.authorizeQuickConnect(session, code)?.message

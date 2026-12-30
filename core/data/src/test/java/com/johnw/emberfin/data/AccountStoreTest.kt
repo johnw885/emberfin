@@ -93,4 +93,53 @@ class AccountStoreTest {
         AccountStore(store).upsertAndActivate(ann.copy(accessToken = "new"))
         assertTrue(AccountStore(store).locks.first().getValue(ann.key).checkPin("1234"))
     }
+
+    @Test fun `deleting is off by default, per profile, and off when the locks can't be read`() = runBlocking {
+        val store = withProfiles(ann, bob)
+        val accounts = AccountStore(store)
+        assertFalse(ProfileLock().canDelete)
+        accounts.updateLock(ann.key) { it.copy(allowDelete = true) }
+        val locks = accounts.locks.first()
+        assertTrue(locks.getValue(ann.key).canDelete)
+        assertFalse((locks[bob.key] ?: ProfileLock()).canDelete)
+        assertFalse(locks.getValue(ann.key).copy(kids = true).canDelete)
+        store.breakLocks()
+        assertFalse(accounts.locks.first().getValue(ann.key).canDelete)
+    }
+
+    @Test fun `the delete PIN and the profile's own settings leave each other alone`() = runBlocking {
+        val accounts = AccountStore(withProfiles(ann))
+        accounts.updateLock(ann.key) { it.copy(allowDelete = true).withDeletePin("1234") }
+        val onlyDelete = accounts.locks.first().getValue(ann.key)
+        assertFalse("a delete PIN must not lock the profile", onlyDelete.hasPin)
+        accounts.updateLock(ann.key) { it.withPin("9876") }
+        accounts.updateLock(ann.key) { it.withPin(null) }
+        assertEquals(onlyDelete, accounts.locks.first().getValue(ann.key))
+        accounts.updateLock(ann.key) { it.withPin("9876").withDeletePin(null) }
+        val lock = accounts.locks.first().getValue(ann.key)
+        assertTrue(lock.checkPin("9876"))
+        assertFalse(lock.hasDeletePin)
+        // Signing in again keeps them.
+        accounts.updateLock(ann.key) { it.withDeletePin("1234") }
+        accounts.remove(ann.key)
+        accounts.upsertAndActivate(ann)
+        assertTrue(accounts.locks.first().getValue(ann.key).hasDeletePin)
+    }
+
+    @Test fun `wrong delete PINs lock the pad and count across tries`() = runBlocking {
+        val accounts = AccountStore(withProfiles(ann))
+        accounts.updateLock(ann.key) { it.copy(allowDelete = true).withDeletePin("1234") }
+        repeat(PinGuard.FREE_TRIES) { assertTrue(accounts.tryDeletePin(ann.key, "0000", now = 1_000) is PinGuard.Outcome.Wrong) }
+        assertTrue(accounts.tryDeletePin(ann.key, "1234", now = 2_000) is PinGuard.Outcome.Locked)
+        assertTrue(accounts.tryDeletePin(ann.key, "1234", now = 1_000 + PinGuard.BASE_LOCK_MS) is PinGuard.Outcome.Accepted)
+        assertEquals(0, accounts.locks.first().getValue(ann.key).deleteLock!!.failedAttempts)
+        accounts.updateLock(ann.key) { it.withDeletePin(null) }
+        assertFalse("no PIN set: nothing is accepted", accounts.tryDeletePin(ann.key, "1234", now = 0) is PinGuard.Outcome.Accepted)
+    }
+
+    @Test fun `locks saved before deleting existed still load`() = runBlocking {
+        val store = withProfiles(ann)
+        store.updateData { p -> p.toMutablePreferences().also { it[AccountStore.KEY_LOCKS] = """{"${ann.key}":{"kids":true,"pinHash":"a","pinSalt":"b"}}""" } }
+        assertEquals(ProfileLock(kids = true, pinHash = "a", pinSalt = "b"), AccountStore(store).locks.first().getValue(ann.key))
+    }
 }

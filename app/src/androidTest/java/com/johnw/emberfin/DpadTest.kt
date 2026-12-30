@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -51,6 +52,12 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.johnw.emberfin.browse.DeleteActions
+import com.johnw.emberfin.browse.DeleteDialogs
+import com.johnw.emberfin.browse.DeleteFlow
+import com.johnw.emberfin.data.PinGuard
+import com.johnw.emberfin.data.ProfileLock
 import com.johnw.emberfin.diagnostics.DiagnosticsContent
 import com.johnw.emberfin.diagnostics.DiagnosticsState
 import com.johnw.emberfin.diagnostics.QrCode
@@ -87,6 +94,7 @@ import com.johnw.emberfin.shell.Tab
 import com.johnw.emberfin.shell.TopNav
 import com.johnw.emberfin.ui.ActionButton
 import com.johnw.emberfin.ui.ChoiceDialog
+import kotlinx.coroutines.delay
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -570,5 +578,81 @@ class DpadTest {
         press(Key.DirectionCenter)
         assertEquals(HomeRowPrefs(), prefs)
         row("Reset to default").assertIsFocused()
+    }
+
+    /** A tile's button that starts deleting, with a faked server and the PIN 1111 when [pin]. */
+    private fun showDelete(pin: Boolean, fail: Boolean = false): List<UUID> {
+        val deleted = mutableListOf<UUID>()
+        val movie = BaseItemDto(id = UUID(0, 1), type = BaseItemKind.MOVIE, name = "Film", canDelete = true)
+        var lock = ProfileLock().withPin("1111")
+        val actions = object : DeleteActions {
+            override suspend fun load(id: UUID) = movie
+            override suspend fun pinLockedUntil() = if (pin) lock.lockedUntil else null
+            override suspend fun tryPin(pin: String) = PinGuard.attempt(lock, pin, System.currentTimeMillis()).also { lock = it.lock }
+            override suspend fun delete(item: BaseItemDto) {
+                delay(50)
+                if (fail) error("refused")
+                deleted += item.id
+            }
+        }
+        show {
+            val scope = rememberCoroutineScope()
+            val flow = remember { DeleteFlow(scope, actions, onDeleted = {}) }
+            val button = remember { FocusRequester() }
+            ActionButton("Delete…", onClick = { flow.start(movie) }, modifier = Modifier.focusRequester(button))
+            LaunchedEffect(Unit) { button.requestFocus() }
+            DeleteDialogs(flow)
+        }
+        press(Key.DirectionCenter)
+        return deleted
+    }
+
+    /** The faked delete takes a moment, like the real one. */
+    private fun awaitDialogClosed() = rule.waitUntil(5_000) { rule.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+
+    @Test fun deleteStartsOnCancelAndNeedsAMove() {
+        val deleted = showDelete(pin = false)
+        rule.onNodeWithText("Cancel").assertIsFocused()
+        press(Key.DirectionCenter, inDialog = true)
+        rule.onAllNodesWithText("Cancel").assertCountEquals(0)
+        assertEquals(emptyList<UUID>(), deleted)
+        press(Key.DirectionCenter)
+        press(Key.DirectionDown, inDialog = true)
+        rule.onNodeWithText("Delete").assertIsFocused()
+        press(Key.DirectionCenter, inDialog = true)
+        awaitDialogClosed()
+        assertEquals(listOf(UUID(0, 1)), deleted)
+    }
+
+    @Test fun aFailedDeleteSaysSoWithOkFocused() {
+        val deleted = showDelete(pin = false, fail = true)
+        press(Key.DirectionDown, inDialog = true)
+        press(Key.DirectionCenter, inDialog = true)
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Couldn't delete Film").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("OK").assertIsFocused()
+        press(Key.DirectionCenter, inDialog = true)
+        rule.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(emptyList<UUID>(), deleted)
+    }
+
+    @Test fun deletePinStopsAWrongPinAndBack() {
+        val deleted = showDelete(pin = true)
+        press(Key.DirectionDown, inDialog = true)
+        press(Key.DirectionCenter, inDialog = true)
+        rule.onNodeWithText("Enter the delete PIN").assertExists()
+        press(Key.DirectionRight, inDialog = true)
+        repeat(4) { press(Key.DirectionCenter, inDialog = true) } // 2222
+        rule.onNodeWithText("Wrong PIN. Try again.").assertExists()
+        assertEquals(emptyList<UUID>(), deleted)
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        rule.waitForIdle()
+        rule.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(emptyList<UUID>(), deleted)
+        press(Key.DirectionCenter)
+        press(Key.DirectionDown, inDialog = true)
+        press(Key.DirectionCenter, inDialog = true)
+        repeat(4) { press(Key.DirectionCenter, inDialog = true) } // 1111
+        awaitDialogClosed()
+        assertEquals(listOf(UUID(0, 1)), deleted)
     }
 }

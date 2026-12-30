@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.isUnreachable
+import com.johnw.emberfin.data.without
 import com.johnw.emberfin.home.loadError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
@@ -63,6 +64,13 @@ data class SearchState(
     val error: String? = null,
 )
 
+/** The tile that takes the place of [focused] when it was deleted, or null when it's still there (or the list is empty now). */
+internal fun focusAfterDelete(before: List<BaseItemDto>, after: List<BaseItemDto>, focused: String?): String? {
+    val at = before.indexOfFirst { it.id.toString() == focused }
+    if (at < 0 || after.any { it.id.toString() == focused }) return null
+    return after.getOrNull(at.coerceAtMost(after.lastIndex))?.id?.toString()
+}
+
 /** Search with a 300 ms debounce; an empty query shows recently added titles. */
 @OptIn(FlowPreview::class)
 class SearchViewModel(private val library: LibraryRepository, val session: ActiveSession) : ViewModel() {
@@ -75,6 +83,15 @@ class SearchViewModel(private val library: LibraryRepository, val session: Activ
     var lastResult: String? = null
 
     init {
+        // Search doesn't reload when the viewer comes back, so a title deleted on its page leaves here.
+        viewModelScope.launch {
+            library.deletions.collect { id ->
+                val before = _state.value
+                val after = before.copy(titles = before.titles.without(id), episodes = before.episodes.without(id))
+                lastResult = focusAfterDelete(before.titles, after.titles, lastResult) ?: focusAfterDelete(before.episodes, after.episodes, lastResult) ?: lastResult
+                _state.update { it.copy(titles = it.titles.without(id), episodes = it.episodes.without(id)) }
+            }
+        }
         viewModelScope.launch {
             val debouncedTerms = query.map { SearchKeyboard.term(it) }
                 .distinctUntilChanged()

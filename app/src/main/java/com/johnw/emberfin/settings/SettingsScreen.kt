@@ -61,6 +61,8 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
     var choice by remember { mutableStateOf<OpenChoice?>(null) }
     var approving by remember { mutableStateOf(false) }
     var changingServer by remember { mutableStateOf(false) }
+    val lock by vm.lock.collectAsStateWithLifecycle()
+    var deletePin by remember { mutableStateOf<DeletePinPrompt?>(null) }
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     // Back from a screen opened here: the focus returns to its row instead of the top.
@@ -261,6 +263,19 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     vm.update { it.copy(spoilerFree = !it.spoilerFree) }
                 }
             }
+            item {
+                SettingRow(
+                    "Allow deleting", onOff(lock.allowDelete),
+                    hint = "Adds Delete to title pages and the hold-OK menu. Files are removed from the server for good.",
+                ) { vm.toggleAllowDelete() }
+            }
+            if (lock.allowDelete) {
+                item {
+                    SettingRow("Ask for a PIN before deleting", onOff(lock.hasDeletePin), hint = "Its own PIN, not the one that opens the profile") {
+                        deletePin = if (lock.hasDeletePin) DeletePinPrompt.Unlock else DeletePinPrompt.New()
+                    }
+                }
+            }
 
             section("About")
             aboutSection(vm, server, nav, openedRow) { title, labels, selected, onPick ->
@@ -270,6 +285,7 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
     }
 
     choice?.let { c -> ChoiceDialog(c.title, c.labels, c.selected, onPick = c.onPick, onDismiss = { choice = null }) }
+    deletePin?.let { p -> DeletePinDialogs(p, lock, vm::tryDeletePin, vm::setDeletePin, show = { deletePin = it }) }
     if (changingServer) {
         ChangeServerDialog(
             serverName = server.name,
