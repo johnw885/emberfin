@@ -38,6 +38,7 @@ import com.johnw.emberfin.data.LibraryQuery
 import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.LibrarySort
 import com.johnw.emberfin.data.loadAllPages
+import com.johnw.emberfin.data.without
 import com.johnw.emberfin.nav.AppNavigator
 import com.johnw.emberfin.nav.FolderRoute
 import com.johnw.emberfin.ui.Art
@@ -123,6 +124,8 @@ class GridViewModel(
             }
         }.awaitAll().let(::newestFirst)
     }
+
+    override fun onDeleted(id: UUID) = _state.update { it.copy(items = it.items.without(id)) }
 
     override fun onError(e: Exception) {
         _state.update { it.copy(loading = false, error = com.johnw.emberfin.home.loadError(title.ifEmpty { "this folder" }, e)) }

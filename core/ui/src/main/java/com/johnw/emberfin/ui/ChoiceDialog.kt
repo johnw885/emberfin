@@ -32,7 +32,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 
-/** A D-pad list of choices in a dialog (sort order, genre…). The current choice has a check and starts focused. */
+/** A D-pad list of choices in a dialog (sort order, genre…), with an optional [message] under the title. The current choice has a check and starts focused. */
 @Composable
 fun ChoiceDialog(
     title: String,
@@ -40,18 +40,24 @@ fun ChoiceDialog(
     selected: Int,
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
+    message: String? = null,
 ) {
     val first = remember { FocusRequester() }
     val start = selected.coerceIn(0, (options.size - 1).coerceAtLeast(0))
     // The list starts at the current choice, which takes focus once its row exists (lazy rows are
     // composed after the dialog's first layout, so focusing from outside the list came too early).
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = start)
-    var focused by remember { mutableStateOf(false) }
+    // Again when an open dialog gets its choices later ("Deleting…" first, then the result).
+    var focused by remember(options.isEmpty()) { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.width(340.dp).background(Emberfin.colors.surface, RoundedCornerShape(10.dp)).padding(vertical = 16.dp),
         ) {
             Text(title, style = EmberfinType.title, color = Emberfin.colors.onBackground, modifier = Modifier.padding(horizontal = 20.dp))
+            if (message != null) {
+                Spacer(Modifier.size(6.dp))
+                Text(message, style = EmberfinType.meta, color = Emberfin.colors.muted, modifier = Modifier.padding(horizontal = 20.dp))
+            }
             Spacer(Modifier.size(10.dp))
             LazyColumn(Modifier.heightIn(max = 380.dp), state = listState, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                 itemsIndexed(options) { i, label ->

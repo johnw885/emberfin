@@ -3,14 +3,19 @@ package com.johnw.emberfin.data
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.client.extensions.genreApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.movieApi
@@ -92,6 +97,12 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         CoroutineScope(SupervisorJob() + Dispatchers.IO), MEMBERSHIP_TTL_MS, clock, staleWhileRevalidate = true,
     )
     private val dailyPicks = DailyPicks()
+    private val _deletions = MutableSharedFlow<UUID>(extraBufferCapacity = 64)
+    /**
+     * Ids of titles just deleted, so open screens drop them at once. Events and not a remembered
+     * set: Jellyfin gives a file that comes back the same id.
+     */
+    val deletions: SharedFlow<UUID> = _deletions.asSharedFlow()
     private val imageTypes = listOf(ImageType.PRIMARY, ImageType.THUMB, ImageType.BACKDROP, ImageType.LOGO)
     private val listFields = listOf(ItemFields.OVERVIEW, ItemFields.GENRES, ItemFields.PRIMARY_IMAGE_ASPECT_RATIO)
 
@@ -246,7 +257,7 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
     // The lists below are keyed by item id on screen, where a duplicate would crash the row.
 
     suspend fun seasons(s: ActiveSession, seriesId: UUID): List<BaseItemDto> = io {
-        s.api.showApi.getSeasons(seriesId = seriesId, userId = s.userId, enableUserData = true, enableImageTypes = imageTypes, imageTypeLimit = 1)
+        s.api.showApi.getSeasons(seriesId = seriesId, userId = s.userId, fields = listOf(ItemFields.CAN_DELETE), enableUserData = true, enableImageTypes = imageTypes, imageTypeLimit = 1)
             .content.items.distinctBy { it.id }
     }
 
@@ -497,6 +508,36 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         val r = if (played) s.api.userDataApi.markPlayedItem(itemId = itemId, userId = s.userId)
         else s.api.userDataApi.markUnplayedItem(itemId = itemId, userId = s.userId)
         r.content.played
+    }
+
+    /** The full item, to ask about before deleting it. Null when it's gone already (then it's in [deletions] too). */
+    suspend fun itemToDelete(s: ActiveSession, itemId: UUID): BaseItemDto? = try {
+        item(s, itemId)
+    } catch (e: InvalidStatusException) {
+        if (e.status != 404) throw e
+        _deletions.tryEmit(itemId)
+        null
+    }
+
+    /**
+     * Deletes [item] and its files from the server, for good; a film with all its versions. [item] must come from [itemToDelete]:
+     * a delete the server refuses is answered with 401, which would sign the profile out (see
+     * [ApiHealth]), so nothing is sent unless the server said it's allowed. Leaving the screen
+     * doesn't stop it.
+     */
+    suspend fun delete(s: ActiveSession, item: BaseItemDto) = withContext(Dispatchers.IO + NonCancellable) {
+        deleteOne(s, item)
+        // Jellyfin turns a film's other versions into titles of their own, even though their files went with it.
+        TitleDeletion.otherVersions(item).forEach { id -> itemToDelete(s, id)?.let { deleteOne(s, it) } }
+    }
+
+    private suspend fun deleteOne(s: ActiveSession, item: BaseItemDto) {
+        TitleDeletion.run(
+            item,
+            send = { s.api.libraryApi.deleteItem(itemId = item.id) },
+            find = { item(s, item.id) },
+        )
+        _deletions.tryEmit(item.id)
     }
 
     private suspend fun items(

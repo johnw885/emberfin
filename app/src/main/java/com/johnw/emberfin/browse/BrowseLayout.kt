@@ -226,6 +226,12 @@ fun BrowseLayout(
     LaunchedEffect(rows, gridRows) {
         if (!focus.inRows || rowsFocus.focused || !rowsFocus.lostRecently()) return@LaunchedEffect
         val rowIndex = findRowListIndex(rows, gridRows, gridHeader != null, focus.rowKey)
+        if (rowIndex < 0 && billboard != null) {
+            // It was the row's only tile, so the row went too: back to the billboard.
+            focus.inRows = false
+            wantBillboardFocus = true
+            return@LaunchedEffect
+        }
         if (rowIndex >= 0) listState.scrollToItem(rowIndex)
         delay(48)
         runCatching { restoreRequester.requestFocus(FocusDirection.Enter) }

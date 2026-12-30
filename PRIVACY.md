@@ -30,8 +30,8 @@ home servers only offer it on the local network.
 
 - Server addresses and, per profile, the access token the server issued at sign-in. Tokens are
   excluded from Android backups and device-to-device transfers.
-- Your settings, an optional profile PIN (stored only as a salted hash), a kids-mode flag per
-  profile, the audio and subtitle choice per series, and a cache of home-screen rows so the app
+- Your settings, an optional profile PIN and delete PIN (stored only as salted hashes), a kids-mode flag and
+  whether deleting is allowed per profile, the audio and subtitle choice per series, and a cache of home-screen rows so the app
   opens quickly.
 - The last five playback errors, for the Diagnostics screen: time, error type, HTTP status, the
   file's container and codecs, and what the app did about it. No titles, addresses or names. They are

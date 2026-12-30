@@ -8,7 +8,9 @@ import com.johnw.emberfin.data.LibraryRepository
 import com.johnw.emberfin.data.SeriesPlayTarget
 import com.johnw.emberfin.data.Thumbs
 import com.johnw.emberfin.data.UserDataVersion
+import com.johnw.emberfin.data.goneWith
 import com.johnw.emberfin.data.runCatchingCancellable
+import com.johnw.emberfin.data.without
 import com.johnw.emberfin.playback.MediaVersions
 import com.johnw.emberfin.shell.isContainerKind
 import kotlinx.coroutines.CancellationException
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 import com.johnw.emberfin.ui.ItemFormat
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -52,7 +55,24 @@ data class DetailsState(
     val error: String? = null,
     /** The version last picked, for as long as its title is the [playTarget] (see [pickedVersion]). */
     val versionPick: VersionPick? = null,
+    /** The page's own title was deleted: the screen closes. */
+    val deleted: Boolean = false,
+    /** The element to focus now, because the focused tile was deleted (see [DetailsViewModel.focusKey]). */
+    val refocus: String? = null,
 ) {
+    /** The page after [id] was deleted, until the reload. The tab stays on its season, or on the one that took its place. */
+    fun without(id: UUID): DetailsState {
+        if (title?.goneWith(id) == true) return copy(deleted = true)
+        val left = seasons.without(id)
+        val season = seasons.getOrNull(seasonIndex)?.id
+        val index = left.indexOfFirst { it.id == season }.takeIf { it >= 0 } ?: seasonIndex.coerceAtMost(left.lastIndex.coerceAtLeast(0))
+        return copy(
+            playTarget = playTarget?.takeUnless { it.goneWith(id) },
+            seasons = left, seasonIndex = index, episodes = episodes.without(id),
+            similar = similar.without(id), children = children.without(id), playQueue = playQueue - id.toString(),
+        )
+    }
+
     /** The versions of [playTarget] to choose from; empty when there's only one. */
     val versions: List<MediaSourceInfo> get() = playTarget?.let(MediaVersions::choices).orEmpty()
 
@@ -69,6 +89,28 @@ data class DetailsState(
         BaseItemKind.SERIES -> seasons.any { it.indexNumber != 0 }
         BaseItemKind.BOX_SET, BaseItemKind.PLAYLIST -> ContainerPlayback.playable(children).size > 1
         else -> false
+    }
+}
+
+/** [DetailsViewModel.focusKey] of the tiles that can be deleted. */
+internal object DetailsKeys {
+    fun episode(item: BaseItemDto) = "ep:${item.id}"
+    fun child(item: BaseItemDto, index: Int) = "child:${item.playlistItemId ?: "${item.id}-$index"}"
+    fun similar(item: BaseItemDto) = "sim:${item.id}"
+
+    private fun rows(s: DetailsState): List<List<Pair<BaseItemDto, String>>> = listOf(
+        s.episodes.map { it to episode(it) },
+        s.children.mapIndexed { i, it -> it to child(it, i) },
+        s.similar.map { it to similar(it) },
+    )
+
+    /** Where the focus goes when the tile [focused] was deleted with [id]: the one in its place, or Play. Null when it's still there. */
+    fun afterDelete(before: DetailsState, after: DetailsState, focused: String, id: UUID): String? {
+        rows(before).zip(rows(after)).forEach { (old, new) ->
+            val at = old.indexOfFirst { it.second == focused }
+            if (at >= 0 && old[at].first.goneWith(id)) return new.getOrNull(at.coerceAtMost(new.lastIndex))?.second ?: "play"
+        }
+        return null
     }
 }
 
@@ -106,12 +148,34 @@ class DetailsViewModel(
     /** An episode's page: that episode stays on Play until something of the series was watched (see [reloadTarget]). */
     private var stayOnOpened = true
     private var openedPlayed: Boolean? = null
+    /** The item the page is about; its show once the episode or season it was opened on is deleted. */
+    private var openedId = itemId.toUUID()
+    /** After a delete, a new play target doesn't move the season tab under the viewer. */
+    private var keepTab = false
     private var seriesNext: BaseItemDto? = null
 
     /** Key of the element focused last ("play", "ep:<id>", "sim:<id>", "cast:<id>"), restored on return. */
     var focusKey: String = "play"
 
-    init { load() }
+    init {
+        load()
+        viewModelScope.launch { library.deletions.collect(::onDeleted) }
+    }
+
+    /** The screen reloads after this (see ItemMenuHost), or when it's back on screen. */
+    private fun onDeleted(id: UUID) {
+        val before = _state.value
+        val after = before.without(id)
+        keepTab = true
+        // The reload may have started before this event arrived: it starts over instead of being lost.
+        val reloading = loadJob?.isActive == true
+        loadJob?.cancel()
+        episodesJob?.cancel()
+        _state.value = after.copy(refocus = DetailsKeys.afterDelete(before, after, focusKey, id))
+        if (reloading && !after.deleted) load()
+    }
+
+    fun refocused() = _state.update { it.copy(refocus = null) }
 
     /** Called on first load and whenever the user's data changed (back from the player: progress and Next Up). */
     fun load() {
@@ -119,7 +183,7 @@ class DetailsViewModel(
         loaded.mark(versions.version.value)
         loadJob = viewModelScope.launch {
             try {
-                val opened = library.item(session, itemId.toUUID())
+                val opened = openedItem()
                 val title = if (opened.type == BaseItemKind.EPISODE || opened.type == BaseItemKind.SEASON) {
                     opened.seriesId?.let { library.item(session, it) } ?: opened
                 } else opened
@@ -135,7 +199,7 @@ class DetailsViewModel(
                     val seasonsLoad = async { if (isSeries) runCatchingCancellable { library.seasons(session, title.id) }.getOrDefault(emptyList()) else emptyList() }
                     val target = when {
                         !isSeries -> title.takeUnless { it.type == BaseItemKind.SEASON }
-                        opened.type == BaseItemKind.EPISODE && _state.value.playTarget == null -> opened
+                        opened.type == BaseItemKind.EPISODE && _state.value.title == null -> opened
                         else -> reloadTarget(opened, title.id)
                     }
                     val seasons = seasonsLoad.await()
@@ -146,8 +210,9 @@ class DetailsViewModel(
                         seasons = seasons,
                         previousIndex = before.seasonIndex,
                         firstLoad = before.seasons.isEmpty(),
-                        previousTarget = before.playTarget,
+                        previousTarget = if (keepTab) target else before.playTarget,
                     )
+                    keepTab = false
                     _state.update {
                         it.copy(
                             title = title, seasons = seasons, seasonIndex = seasonIndex,
@@ -171,6 +236,15 @@ class DetailsViewModel(
                 _state.update { it.copy(error = com.johnw.emberfin.home.loadError("this title", e)) }
             }
         }
+    }
+
+    /** The item the page was opened on. Deleted since then (an episode of a show that's still there): the show itself. */
+    private suspend fun openedItem(): BaseItemDto = try {
+        library.item(session, openedId)
+    } catch (e: InvalidStatusException) {
+        val title = _state.value.title?.takeIf { e.status == 404 && it.id != openedId } ?: throw e
+        openedId = title.id
+        library.item(session, openedId)
     }
 
     /**
@@ -347,7 +421,10 @@ class PersonViewModel(private val library: LibraryRepository, val session: Activ
     val error: StateFlow<String?> = _error.asStateFlow()
     var lastFocused = 0
 
-    init { load() }
+    init {
+        load()
+        viewModelScope.launch { library.deletions.collect { id -> _titles.update { it?.without(id) } } }
+    }
 
     fun load() {
         _error.value = null

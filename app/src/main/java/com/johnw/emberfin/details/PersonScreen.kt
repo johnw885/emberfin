@@ -108,7 +108,7 @@ fun PersonScreen(personId: String, nav: AppNavigator, vm: PersonViewModel = koin
             PosterTile(
                 art = ItemFormat.poster(api, item), title = ItemFormat.title(item), played = ItemFormat.played(item), showCaption = true,
                 onClick = { nav.details(item.id.toString()) }, onFocus = { vm.lastFocused = i },
-                modifier = if (i == vm.lastFocused) Modifier.focusRequester(restore) else Modifier,
+                modifier = if (i == vm.lastFocused.coerceAtMost(titles.orEmpty().lastIndex)) Modifier.focusRequester(restore) else Modifier,
             )
         }
     }

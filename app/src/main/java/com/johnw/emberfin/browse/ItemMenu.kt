@@ -43,7 +43,8 @@ fun itemMenuAction(item: BaseItemDto, inMyList: (BaseItemDto) -> Boolean): (() -
     LocalItemMenu.current?.let { open -> { open(ItemMenuTarget(item, inMyList(item))) } }
 
 /**
- * Hosts the small per-tile menu: Mark as watched/unwatched, My List, More info. A series or
+ * Hosts the small per-tile menu: Mark as watched/unwatched, My List, More info, and Delete when the
+ * profile allows it (see [rememberDeleteAllowed]). A series or
  * season asks before it marks every episode inside. [onChanged] runs after the server accepted a
  * change, so the screen reloads its rows (Continue Watching and Next Up included); every other
  * screen reloads through [UserDataVersion] when it's back on screen.
@@ -97,6 +98,9 @@ fun ItemMenuHost(
         change { library.setPlayed(session, item.id, target) }
     }
 
+    val deleteAllowed = rememberDeleteAllowed(session)
+    val deleting = rememberDeleteFlow(session) { applyItemMenuChange(versions, currentLoaded(), currentOnChanged) }
+
     val openMenu = remember { { target: ItemMenuTarget -> menuFor = target } }
     CompositionLocalProvider(LocalItemMenu provides openMenu, content = content)
 
@@ -113,6 +117,7 @@ fun ItemMenuHost(
                 change { library.setFavorite(session, item.id, !inList) }
             })
             add("More info" to { onInfo(item) })
+            if (deleteAllowed && ItemFormat.canDelete(item)) add("Delete…" to { deleting.start(item) })
         }
         ChoiceDialog(
             title = listOfNotNull(ItemFormat.title(item), ItemFormat.subtitleLine(item)).joinToString("  ·  "),
@@ -122,6 +127,8 @@ fun ItemMenuHost(
             onDismiss = { menuFor = null },
         )
     }
+
+    DeleteDialogs(deleting)
 
     confirmFor?.let { item ->
         val played = ItemFormat.played(item)

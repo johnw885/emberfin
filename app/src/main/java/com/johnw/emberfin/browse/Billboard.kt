@@ -1,6 +1,9 @@
 package com.johnw.emberfin.browse
 
+import com.johnw.emberfin.data.goneWith
+import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
 
 /**
  * Billboard rotation. The title shown stays put for the whole run (swapping it under the
@@ -16,4 +19,11 @@ object Billboard {
         val next = featured.firstOrNull { it.id != show?.id } ?: show
         return Pick(show, next)
     }
+
+    /** The billboard after [deleted] is gone: [current], or else the first film or show left in the [rows] (null: none). */
+    fun afterDelete(current: BaseItemDto?, deleted: UUID, rows: List<RowUi>): BaseItemDto? =
+        current?.takeUnless { it.goneWith(deleted) }
+            ?: rows.asSequence().flatMap { it.items }.firstOrNull {
+                (it.type == BaseItemKind.MOVIE || it.type == BaseItemKind.SERIES) && !it.goneWith(deleted) && !it.backdropImageTags.isNullOrEmpty()
+            }
 }

@@ -6,6 +6,7 @@ import com.johnw.emberfin.browse.BrowseViewModel
 import com.johnw.emberfin.browse.RowStyle
 import com.johnw.emberfin.browse.RawRow
 import com.johnw.emberfin.browse.RowUi
+import com.johnw.emberfin.browse.withoutTitle
 import com.johnw.emberfin.data.ActiveSession
 import com.johnw.emberfin.data.CachedRow
 import com.johnw.emberfin.data.CachedScreen
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import java.time.LocalDate
@@ -127,6 +129,14 @@ class HomeViewModel(
     override suspend fun onRegrouped(rows: List<RowUi>) {
         _state.update { st -> if (st.loading || st.rows.isEmpty()) st else st.copy(rows = rows) }
         cache.save(cacheKey, _state.value.billboard, rows.map { CachedRow(it.key, it.title.orEmpty(), it.style.name, it.items) })
+    }
+
+    override fun onDeleted(id: UUID) {
+        fetched = fetched.mapNotNull { raw -> listOf(raw.row).withoutTitle(id).firstOrNull()?.let { raw.copy(row = it) } }
+        _state.update { st ->
+            val rows = st.rows.withoutTitle(id)
+            st.copy(rows = rows, billboard = Billboard.afterDelete(st.billboard, id, rows))
+        }
     }
 
     override fun onError(e: Exception) {

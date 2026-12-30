@@ -24,6 +24,8 @@ build it yourself and sideload it.
   plus a Home Videos grid.
 - **Details** pages with seasons and episodes, More Like This, cast and filmographies, and **Shuffle**
   for series, collections and playlists.
+- **Delete titles** (per profile, off by default): remove a movie, show, season, episode or home video from
+  the server, after a confirmation and an optional delete PIN. Never on kids profiles.
 - **Search** with an A–Z on-screen keyboard or your remote's microphone, with recently added titles as
   suggestions.
 - **Player** built for the living room:
@@ -61,7 +63,7 @@ build it yourself and sideload it.
 - **Settings**: streaming quality cap, audio output mode and passthrough codecs, on-TV FFmpeg audio
   decoding, Atmos preference, frame-rate matching, what to do at intros, recaps, previews,
   commercials and credits, autoplay, subtitle size and background, Home rows,
-  spoiler-free mode, profiles and sign-out,
+  spoiler-free mode, deleting and its PIN, profiles and sign-out,
   changing a server's address without signing in again, diagnostics and open-source licences.
 - **Diagnostics** (Settings → About): device, audio, video and recent-error details for a bug report,
   with a QR code that opens the bug form filled in on your phone. It contains no addresses, names or
