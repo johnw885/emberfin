@@ -36,4 +36,11 @@ class OpenTargetTest {
         assertEquals(OpenTarget.Player, playTarget(item(BaseItemKind.MOVIE)))
         assertEquals(OpenTarget.Player, playTarget(item(BaseItemKind.EPISODE)))
     }
+
+    @Test fun `More info never plays anything`() {
+        listOf(BaseItemKind.VIDEO, BaseItemKind.MUSIC_VIDEO, BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.BOX_SET).forEach {
+            assertEquals(OpenTarget.Details, infoTarget(item(it)))
+        }
+        assertEquals(OpenTarget.Folder, infoTarget(item(BaseItemKind.FOLDER)))
+    }
 }

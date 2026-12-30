@@ -67,7 +67,7 @@ internal fun applyItemMenuChange(
 @Composable
 fun ItemMenuHost(
     session: ActiveSession,
-    onOpen: (BaseItemDto) -> Unit,
+    onInfo: (BaseItemDto) -> Unit,
     onChanged: () -> Unit,
     loaded: () -> UserDataVersion.Loaded? = { null },
     content: @Composable () -> Unit,
@@ -112,7 +112,7 @@ fun ItemMenuHost(
             add((if (inList) "Remove from My List" else "Add to My List") to {
                 change { library.setFavorite(session, item.id, !inList) }
             })
-            add("More info" to { onOpen(item) })
+            add("More info" to { onInfo(item) })
         }
         ChoiceDialog(
             title = listOfNotNull(ItemFormat.title(item), ItemFormat.subtitleLine(item)).joinToString("  ·  "),

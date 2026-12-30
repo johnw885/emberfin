@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.input.TextFieldState
@@ -13,6 +15,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -78,6 +82,7 @@ import com.johnw.emberfin.player.onSettingsKey
 import com.johnw.emberfin.player.onTrackMenuKey
 import com.johnw.emberfin.profiles.PinPad
 import com.johnw.emberfin.profiles.TvTextField
+import com.johnw.emberfin.settings.ScreenRow
 import com.johnw.emberfin.shell.Tab
 import com.johnw.emberfin.shell.TopNav
 import com.johnw.emberfin.ui.ActionButton
@@ -134,6 +139,28 @@ class DpadTest {
     }
 
     /** The Folders tab at the end of a full nav bar (wider than the screen), and its grid of folders. */
+    @Test fun enteringTheTopNavLandsOnTheOpenTab() {
+        show {
+            val content = remember { FocusRequester() }
+            Column {
+                TopNav(
+                    current = Tab.Movies, tabs = listOf(Tab.Home, Tab.Shows, Tab.Movies), profileName = "Test", profileArt = null,
+                    onTab = {}, onSearch = {}, onProfile = {}, onSettings = {}, currentTabRequester = remember { FocusRequester() },
+                )
+                Box(Modifier.size(80.dp).testTag("content").focusRequester(content).focusable())
+            }
+            LaunchedEffect(Unit) { content.requestFocus() }
+        }
+        rule.onNodeWithTag("content").assertIsFocused()
+        press(Key.DirectionUp)
+        node("Movies").assertIsFocused()
+        // From then on, back to where it was.
+        press(Key.DirectionLeft)
+        press(Key.DirectionDown)
+        press(Key.DirectionUp)
+        node("Shows").assertIsFocused()
+    }
+
     @Test fun foldersTabIsReachableAndOpensAFolder() {
         val opened = mutableListOf<String>()
         fun item(n: Long, name: String, kind: BaseItemKind) = BaseItemDto(id = UUID(0, n), type = kind, name = name)
@@ -470,6 +497,39 @@ class DpadTest {
     }
 
     /** Settings → Home rows: OK opens a row's menu, and a moved row keeps the focus wherever it lands. */
+    @Test fun backFromAScreenTheFocusReturnsToItsSettingsRow() {
+        var elsewhere by mutableStateOf(false)
+        show {
+            // Like the navigation: the screen leaves, and comes back with its saved state.
+            val screens = rememberSaveableStateHolder()
+            if (elsewhere) {
+                Box(Modifier.testTag("other").focusable())
+            } else {
+                screens.SaveableStateProvider("settings") {
+                    val opened = rememberSaveable { mutableStateOf<String?>(null) }
+                    val returning = remember { opened.value != null }
+                    val first = remember { FocusRequester() }
+                    LazyColumn {
+                        items(40) { i ->
+                            if (i == 0) LaunchedEffect(Unit) { if (!returning) first.requestFocus() }
+                            ScreenRow("Row $i", opened, { elsewhere = true }, if (i == 0) Modifier.focusRequester(first) else Modifier)
+                        }
+                    }
+                }
+            }
+        }
+        node("Row 0").assertIsFocused()
+        repeat(30) { press(Key.DirectionDown) }
+        node("Row 30").assertIsFocused()
+        press(Key.DirectionCenter)
+        rule.onNodeWithTag("other").assertExists()
+        rule.runOnIdle { elsewhere = false }
+        rule.waitForIdle()
+        node("Row 30").assertIsFocused()
+        press(Key.DirectionUp)
+        node("Row 29").assertIsFocused()
+    }
+
     @Test fun homeRowsMoveHideAndResetWithTheDpad() {
         var prefs by mutableStateOf(HomeRowPrefs())
         show { HomeRowsContent(prefs, onChange = { change -> prefs = change(prefs) }) }

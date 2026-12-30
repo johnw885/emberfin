@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,10 +63,11 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
     var changingServer by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
-    // Back from the Home rows screen: the focus returns to its row instead of the top.
-    var inHomeRows by rememberSaveable { mutableStateOf(false) }
+    // Back from a screen opened here: the focus returns to its row instead of the top.
+    val openedRow = rememberSaveable { mutableStateOf<String?>(null) }
+    val returning = remember { openedRow.value != null }
     BackHandler { nav.back() }
-    LaunchedEffect(Unit) { if (!inHomeRows) runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) { if (!returning) runCatching { first.requestFocus() } }
 
     fun <T> pick(title: String, options: List<Option<T>>, current: T, apply: (AppSettings, T) -> AppSettings) {
         choice = OpenChoice(title, options.map { it.label }, options.indexOfFirst { it.value == current }) { i ->
@@ -85,15 +87,13 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
         ) {
             section("Profile")
             item {
-                SettingRow(
-                    "Signed in as ${vm.account.userName}",
-                    value = "Switch profile",
-                    onClick = nav::profiles,
-                    modifier = Modifier.focusRequester(first),
+                ScreenRow(
+                    "Signed in as ${vm.account.userName}", openedRow, nav::profiles,
+                    value = "Switch profile", modifier = Modifier.focusRequester(first),
                 )
             }
-            item { SettingRow("Kids profiles and PINs", value = "Manage profiles", hint = "On the profile picker", onClick = nav::profiles) }
-            item { SettingRow("Add a profile", value = null, onClick = nav::addProfile) }
+            item { ScreenRow("Kids profiles and PINs", openedRow, nav::profiles, value = "Manage profiles", hint = "On the profile picker") }
+            item { ScreenRow("Add a profile", openedRow, nav::addProfile) }
             item {
                 SettingRow(
                     "Sign in another device", value = "Enter a code",
@@ -251,15 +251,10 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                 }
             }
             item {
-                val homeRows = remember { FocusRequester() }
-                SettingRow(
-                    "Home rows", if (s.homeRows.isDefault) "Default" else "Customized",
-                    hint = "Which rows Home shows, and in what order", modifier = Modifier.focusRequester(homeRows),
-                ) {
-                    inHomeRows = true
-                    nav.homeRows()
-                }
-                LaunchedEffect(Unit) { if (inHomeRows) { runCatching { homeRows.requestFocus() }; inHomeRows = false } }
+                ScreenRow(
+                    "Home rows", openedRow, nav::homeRows,
+                    value = if (s.homeRows.isDefault) "Default" else "Customized", hint = "Which rows Home shows, and in what order",
+                )
             }
             item {
                 SettingRow("Spoiler-free mode", onOff(s.spoilerFree), hint = "Hides the picture and synopsis of episodes you haven't started") {
@@ -268,7 +263,7 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
             }
 
             section("About")
-            aboutSection(vm, server, nav) { title, labels, selected, onPick ->
+            aboutSection(vm, server, nav, openedRow) { title, labels, selected, onPick ->
                 choice = OpenChoice(title, labels, selected) { i -> choice = null; onPick(i) }
             }
         }
@@ -308,6 +303,33 @@ private fun LazyListScope.section(title: String) {
             title.uppercase(), style = EmberfinType.label, color = Emberfin.colors.accent,
             modifier = Modifier.padding(start = 14.dp, top = 22.dp, bottom = 6.dp),
         )
+    }
+}
+
+/**
+ * A row that opens another screen. It takes the focus when the user comes back: the list is still
+ * scrolled to it then, so the top row isn't there to focus. [opened] holds the label of the row
+ * that was opened, and is saved with the screen.
+ */
+@Composable
+internal fun ScreenRow(
+    label: String,
+    opened: MutableState<String?>,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    value: String? = null,
+    hint: String? = null,
+) {
+    val requester = remember { FocusRequester() }
+    SettingRow(label, value, modifier.focusRequester(requester), hint) {
+        opened.value = label
+        onOpen()
+    }
+    LaunchedEffect(Unit) {
+        if (opened.value == label) {
+            runCatching { requester.requestFocus() }
+            opened.value = null
+        }
     }
 }
 

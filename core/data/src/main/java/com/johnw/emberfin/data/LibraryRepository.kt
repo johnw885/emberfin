@@ -143,7 +143,7 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         ).content
     }
 
-    /** "My List" = the user's favourites (movies, series, episodes, videos), newest first. */
+    /** "My List" = the user's favourites (see [FavoriteKinds]), newest first. */
     suspend fun favorites(s: ActiveSession, limit: Int = 40): List<BaseItemDto> = items(
         s, kinds = FavoriteKinds,
         filters = listOf(ItemFilter.IS_FAVORITE), sortBy = listOf(ItemSortBy.DATE_CREATED), order = SortOrder.DESCENDING, limit = limit,
@@ -581,7 +581,8 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         val ShowKinds = listOf(BaseItemKind.SERIES)
         val HomeVideoKinds = listOf(BaseItemKind.VIDEO, BaseItemKind.MOVIE)
         val SearchKinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.EPISODE, BaseItemKind.VIDEO, BaseItemKind.MUSIC_VIDEO)
-        val FavoriteKinds = SearchKinds
+        /** Everything that offers "My List", so whatever is added there also shows there. */
+        val FavoriteKinds = SearchKinds + listOf(BaseItemKind.SEASON, BaseItemKind.BOX_SET, BaseItemKind.PLAYLIST)
         /** Page size for lists that load whole (see [loadAllPages]). */
         const val LIST_PAGE = 200
         /** Folders first (Jellyfin sorts them before files in ascending order), then by name. */

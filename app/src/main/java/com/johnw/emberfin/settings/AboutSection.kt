@@ -2,6 +2,7 @@ package com.johnw.emberfin.settings
 
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ fun LazyListScope.aboutSection(
     vm: SettingsViewModel,
     server: ServerLine,
     nav: AppNavigator,
+    openedRow: MutableState<String?>,
     ask: (String, List<String>, Int, (Int) -> Unit) -> Unit,
 ) {
     item { SettingRow("Server: ${server.name}", value = AboutFormat.server(server.version), onClick = {}) }
@@ -69,8 +71,8 @@ fun LazyListScope.aboutSection(
             }
         }
     }
-    item { SettingRow("Diagnostics", value = null, hint = "Device details and recent playback errors for a bug report", onClick = nav::diagnostics) }
-    item { SettingRow("Open-source licences", value = null, onClick = nav::licenses) }
+    item { ScreenRow("Diagnostics", openedRow, nav::diagnostics, hint = "Device details and recent playback errors for a bug report") }
+    item { ScreenRow("Open-source licences", openedRow, nav::licenses) }
 }
 
 private fun ImageLoader.cachedBytes(): Long = (memoryCache?.size ?: 0L) + (diskCache?.size ?: 0L)

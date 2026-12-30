@@ -31,6 +31,7 @@ import com.johnw.emberfin.data.CachedScreen
 import com.johnw.emberfin.data.DailyPicks
 import com.johnw.emberfin.data.LibraryQuery
 import com.johnw.emberfin.data.LibraryRepository
+import com.johnw.emberfin.data.Page
 import com.johnw.emberfin.data.LibrarySort
 import com.johnw.emberfin.data.RowCache
 import com.johnw.emberfin.data.UserDataVersion
@@ -71,6 +72,12 @@ data class GridState(
 object GridPaging {
     /** Whether a next page should be asked for now. */
     fun shouldLoad(g: GridState): Boolean = g.query != null && !g.loading && !(g.total > 0 && g.items.size >= g.total)
+
+    /** [page] added to what's there. Nothing new in it means that was all, whatever the server's total says. */
+    fun append(g: GridState, page: Page): GridState {
+        val items = (g.items + page.items).distinctBy { it.id }
+        return g.copy(items = items, total = if (items.size == g.items.size) items.size else page.total, loading = false)
+    }
 
     /** After a page failed: not loading any more, so the next near-end tries again. */
     fun failed(g: GridState): GridState = g.copy(loading = false)
@@ -268,7 +275,7 @@ class LibraryTabViewModel(
             val page = library.page(session, q, start = g.items.size, limit = PAGE)
             _state.update { st ->
                 if (st.grid.query != q) st
-                else st.copy(grid = st.grid.copy(items = (st.grid.items + page.items).distinctBy { it.id }, total = page.total, loading = false))
+                else st.copy(grid = GridPaging.append(st.grid, page))
             }
         }
     }

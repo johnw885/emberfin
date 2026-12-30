@@ -91,11 +91,21 @@ class PlaybackController(
 
         /** Fast-forward or rewind key, through the MediaSession. */
         fun onSessionSkip(forward: Boolean) {}
+
+        /** The chosen subtitles take a while: the server is still reading them out of the video file. */
+        fun onSubtitlesLate() {}
+
+        /** The chosen subtitles couldn't be loaded, so they're off now. */
+        fun onSubtitlesFailed() {}
     }
 
     private val main = CoroutineScope(Dispatchers.Main)
     /** The token goes to the server only, not to external subtitle hosts or redirects. */
-    private val dataSourceFactory = ServerDataSource.factory(api.baseUrl, authorizationHeader)
+    private val subtitleFiles = SubtitleFiles { url -> ServerDataSource.download(url, api.baseUrl, authorizationHeader) }
+    private val dataSourceFactory = SubtitleFileDataSource.Factory(subtitleFiles, ServerDataSource.factory(api.baseUrl, authorizationHeader))
+    /** Fetches [fetchingSubtitle], the chosen side-loaded subtitle's URL. */
+    private var subtitleFetch: Job? = null
+    private var fetchingSubtitle: String? = null
 
     /** True while the current stream is Dolby Vision profile 7: decode its HDR10 base layer only. */
     @Volatile private var dvBaseLayerOnly = false
@@ -451,6 +461,7 @@ class PlaybackController(
         subtitleApplied = false
         errorIsEnd = false
         _cues.value = emptyList()
+        fetchSubtitle(missingSubtitleFile(subtitleIndex))
 
         val subtitles = plan.externalSubtitles.map { s ->
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(s.url))
@@ -548,16 +559,50 @@ class PlaybackController(
         }
         // Not in the stream after all: leave what's showing alone.
         if (group == null && index != null && current.burnedSubtitleIndex != index) return false
+        // Its file isn't here yet: off until it is (see [SubtitleFiles]), then this runs again.
+        val missing = missingSubtitleFile(index)
+        fetchSubtitle(missing)
         val params = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT)
-        if (group == null) {
+        if (group == null || missing != null) {
             params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         } else {
             params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
         }
         player.trackSelectionParameters = params.build()
-        if (group == null) _cues.value = emptyList()
+        if (group == null || missing != null) _cues.value = emptyList()
         return true
+    }
+
+    /** The side-loaded file of subtitle [index] that still has to be fetched; null when there's nothing to fetch. */
+    private fun missingSubtitleFile(index: Int?): ExternalSubtitle? =
+        plan?.externalSubtitles?.firstOrNull { it.index == index }?.takeIf { subtitleFiles[it.url] == null }
+
+    /** Fetches [file] and then shows it, if it's still the one chosen. Null stops a fetch that's under way. */
+    private fun fetchSubtitle(file: ExternalSubtitle?) {
+        if (file != null && file.url == fetchingSubtitle && subtitleFetch?.isActive == true) return
+        subtitleFetch?.cancel()
+        fetchingSubtitle = file?.url
+        if (file == null) return
+        subtitleFetch = main.launch {
+            val late = launch {
+                delay(SUBTITLE_LATE_MS)
+                listener.onSubtitlesLate()
+            }
+            val loaded = subtitleFiles.load(file.url)
+            late.cancel()
+            when {
+                // Another stream by now, with other subtitles.
+                plan?.externalSubtitles?.firstOrNull { it.index == subtitleIndex }?.url != file.url -> Unit
+                // Before ExoPlayer lists the track this does nothing: onTracksChanged applies it.
+                loaded -> applySubtitle(subtitleIndex)
+                else -> {
+                    subtitleIndex = null
+                    listener.onSubtitlesFailed()
+                    reportProgressNow()
+                }
+            }
+        }
     }
 
     private fun StreamPlan.embeddedCount(type: MediaStreamType): Int = streams.count { it.type == type && !it.isExternal }
@@ -695,6 +740,8 @@ class PlaybackController(
         const val TAG = "PlaybackController"
         /** Presses on the subtitle timing control closer together than this count as one change. */
         const val SUBTITLE_REFRESH_MS = 400L
+        /** Subtitles that take longer than this to arrive are worth a word on screen. */
+        const val SUBTITLE_LATE_MS = 4_000L
         var sessionCounter = 0
         val NEXT_PREVIOUS_COMMANDS = intArrayOf(
             Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,

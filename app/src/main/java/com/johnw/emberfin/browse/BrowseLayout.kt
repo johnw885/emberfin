@@ -151,6 +151,8 @@ data class BrowseActions(
     val open: (BaseItemDto) -> Unit,
     val play: (BaseItemDto) -> Unit,
     val toggleList: (BaseItemDto) -> Unit,
+    /** "More info": the item's page, also for a home video, which [open] plays. */
+    val info: (BaseItemDto) -> Unit,
 )
 
 /**
@@ -549,7 +551,7 @@ fun HeroInfo(
                     modifier = Modifier.then(if (playRequester != null) Modifier.focusRequester(playRequester) else Modifier)
                         .onFocusGained(onButtonFocused),
                 )
-                ActionButton("More Info", onClick = { actions.open(item) }, icon = EmberfinIcons.Info, modifier = Modifier.onFocusGained(onButtonFocused))
+                ActionButton("More Info", onClick = { actions.info(item) }, icon = EmberfinIcons.Info, modifier = Modifier.onFocusGained(onButtonFocused))
                 ActionButton(
                     "My List", onClick = { actions.toggleList(item) },
                     icon = if (inMyList) EmberfinIcons.Check else EmberfinIcons.Plus, modifier = Modifier.onFocusGained(onButtonFocused),
