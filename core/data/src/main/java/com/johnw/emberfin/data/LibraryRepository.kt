@@ -31,6 +31,7 @@ import org.jellyfin.sdk.model.api.ImageType
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
+import org.jellyfin.sdk.model.api.LocationType
 import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.SortOrder
 import org.jellyfin.sdk.model.api.request.GetItemsRequest
@@ -255,6 +256,19 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
             enableUserData = true, enableImages = true, enableImageTypes = imageTypes, imageTypeLimit = 1,
         ).content.items.distinctBy { it.id }
     }
+
+    /** Up to [limit] of the series' episodes in random order: no specials, and only ones the server has a file for. */
+    suspend fun shuffledEpisodes(s: ActiveSession, seriesId: UUID, limit: Int = SHUFFLE_LIMIT): List<BaseItemDto> = io {
+        s.api.libraryApi.getItems(shuffleRequest(s.userId, seriesId, limit)).content.items.let { pickShuffled(it, limit) }
+    }
+
+    /** Asks for twice [limit], because the server can't leave the specials out itself. Only ids are needed. */
+    internal fun shuffleRequest(userId: UUID, seriesId: UUID, limit: Int) = GetItemsRequest(
+        userId = userId, parentId = seriesId, includeItemTypes = listOf(BaseItemKind.EPISODE), recursive = true,
+        isMissing = false, excludeLocationTypes = listOf(LocationType.VIRTUAL),
+        sortBy = listOf(ItemSortBy.RANDOM), limit = limit * 2,
+        enableUserData = false, enableImages = false, enableTotalRecordCount = false,
+    )
 
     suspend fun similar(s: ActiveSession, itemId: UUID, limit: Int = 16): List<BaseItemDto> = io {
         s.api.libraryApi.getSimilarItems(itemId = itemId, userId = s.userId, limit = limit, fields = listFields).content.items.distinctBy { it.id }
@@ -561,6 +575,8 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         const val MEMBERSHIP_TTL_MS = 15 * 60 * 1000L
         /** At most this many collection requests at once. */
         const val MEMBERSHIP_PARALLEL = 6
+        /** The most episodes one Shuffle queues. */
+        const val SHUFFLE_LIMIT = 100
         val MovieKinds = listOf(BaseItemKind.MOVIE)
         val ShowKinds = listOf(BaseItemKind.SERIES)
         val HomeVideoKinds = listOf(BaseItemKind.VIDEO, BaseItemKind.MOVIE)
@@ -603,6 +619,10 @@ class LibraryRepository(clock: () -> Long = System::currentTimeMillis) {
         }
 
         internal fun isSpecial(episode: BaseItemDto): Boolean = episode.parentIndexNumber == 0
+
+        /** [items] without specials, duplicates and episodes that have no file; at most [limit]. */
+        internal fun pickShuffled(items: List<BaseItemDto>, limit: Int): List<BaseItemDto> =
+            items.filterNot { isSpecial(it) || it.locationType == LocationType.VIRTUAL }.distinctBy { it.id }.take(limit)
 
         internal fun isStandaloneSpecial(episode: BaseItemDto): Boolean =
             isSpecial(episode) &&

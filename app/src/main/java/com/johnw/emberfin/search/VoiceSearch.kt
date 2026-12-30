@@ -2,6 +2,7 @@ package com.johnw.emberfin.search
 
 import android.app.SearchManager
 import com.johnw.emberfin.ui.ItemFormat
+import com.johnw.emberfin.ui.SpoilerGuard
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 
@@ -63,16 +64,19 @@ object VoiceSearchRows {
         SearchManager.SUGGEST_COLUMN_INTENT_DATA_ID,
     )
 
-    /** Movies and series first (what a voice search usually means), then episodes and videos. */
-    fun from(items: List<BaseItemDto>, image: (BaseItemDto) -> String?, limit: Int = 20): List<SuggestRow> =
+    /**
+     * Movies and series first (what a voice search usually means), then episodes and videos.
+     * [spoilers]: the profile's; a hidden episode comes without its own picture and synopsis.
+     */
+    fun from(items: List<BaseItemDto>, image: (BaseItemDto) -> String?, limit: Int = 20, spoilers: SpoilerGuard = SpoilerGuard()): List<SuggestRow> =
         items.sortedBy { if (it.type == BaseItemKind.MOVIE || it.type == BaseItemKind.SERIES) 0 else 1 }
             .take(limit)
             .map { item ->
                 SuggestRow(
                     id = item.id.toString().replace("-", ""),
                     title = ItemFormat.title(item),
-                    subtitle = ItemFormat.episodeLine(item) ?: item.overview?.take(120),
-                    image = image(item),
+                    subtitle = ItemFormat.episodeLine(item) ?: spoilers.overview(item)?.take(120),
+                    image = image(spoilers.forLauncher(item)),
                     year = item.productionYear,
                     durationMs = item.runTimeTicks?.div(10_000)?.takeIf { item.type != BaseItemKind.SERIES },
                 )

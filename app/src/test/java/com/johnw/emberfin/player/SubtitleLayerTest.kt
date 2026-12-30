@@ -13,6 +13,7 @@ import android.text.style.SuperscriptSpan
 import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
 import android.view.accessibility.CaptioningManager
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -135,5 +136,15 @@ class SubtitleLayerTest {
         assertEquals(Color.White, systemDisabled.foregroundColor)
         assertNull(systemDisabled.backgroundColor)
         assertEquals(Color.Black, systemDisabled.shadowColor)
+    }
+
+    @Test fun `picture subtitles clear the seek bar and nothing else moves`() {
+        val low = Rect(600f, 800f, 1300f, 860f)
+        val lowest = Rect(600f, 870f, 1300f, 930f)
+        val top = Rect(600f, 60f, 1300f, 120f)
+        assertEquals(930f - 1080f * 0.82f, bitmapLift(listOf(top, low, lowest), 1080f), 0.5f)
+        assertEquals(0f, bitmapLift(listOf(Rect(600f, 700f, 1300f, 800f)), 1080f), 0f)
+        assertEquals(0f, bitmapLift(listOf(top), 1080f), 0f)
+        assertEquals(0f, bitmapLift(emptyList(), 1080f), 0f)
     }
 }

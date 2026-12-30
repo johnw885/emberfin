@@ -1,6 +1,8 @@
 package com.johnw.emberfin.settings
 
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import com.johnw.emberfin.home.HomeRowGroup
+import com.johnw.emberfin.home.HomeRowPrefs
 import com.johnw.emberfin.playback.AudioOutputMode
 import com.johnw.emberfin.playback.FrameRateMode
 import com.johnw.emberfin.playback.PassthroughCodecs
@@ -34,6 +36,8 @@ class AppSettingsTest {
             subtitleBackground = false,
             billboardTrailers = false,
             seasonalRows = false,
+            audioDelayMs = -120,
+            burnInStyledSubtitles = true,
         )
         val p = mutablePreferencesOf()
         AppSettings.write(p, s)
@@ -185,6 +189,23 @@ class AppSettingsTest {
         assertTrue(AppSettings.read(p, "srv/alice").seasonalRows)
     }
 
+    @Test fun `audio delay belongs to the TV and is kept within its limits`() {
+        val p = mutablePreferencesOf()
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").copy(audioDelayMs = 150), "srv/alice")
+        assertEquals(150, AppSettings.read(p, "srv/bob").audioDelayMs)
+        assertEquals(150, AppSettings.read(p, "srv/bob").playback().audioDelayMs)
+        assertEquals(500, AppSettings.read(mutablePreferencesOf(AppSettings.Keys.AUDIO_DELAY to 9_999)).audioDelayMs)
+    }
+
+    @Test fun `burning in styled subtitles is off by default and per profile`() {
+        val p = mutablePreferencesOf()
+        assertFalse(AppSettings.read(p, "srv/alice").burnInStyledSubtitles)
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").copy(burnInStyledSubtitles = true), "srv/alice")
+        assertTrue(AppSettings.read(p, "srv/alice").playback().burnInStyledSubtitles)
+        assertFalse(AppSettings.read(p, "srv/bob").burnInStyledSubtitles)
+        assertTrue(AppSettings.Keys.BURN_IN_STYLED_SUBTITLES in AppSettings.Keys.PROFILE)
+    }
+
     @Test fun `segment actions are per profile`() {
         val p = mutablePreferencesOf()
         val a = AppSettings.read(p, "srv/alice")
@@ -223,5 +244,41 @@ class AppSettingsTest {
         assertEquals(false, AppSettings.read(p, "srv/10").autoplayNext)
         assertEquals(0.8f, AppSettings.read(p, "srv/10").subtitleScale)
         assertEquals(20_000_000, AppSettings.read(p).maxBitrate)
+    }
+
+    @Test fun `home rows round trip per profile, with seasonal rows under their old key`() {
+        val p = mutablePreferencesOf()
+        assertTrue(AppSettings.read(p, "srv/alice").homeRows.isDefault)
+        val rows = HomeRowPrefs().moveToTop(HomeRowGroup.Genres).toggle(HomeRowGroup.MyList).toggle(HomeRowGroup.Seasonal)
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").withHomeRows(rows), "srv/alice")
+        assertEquals(rows, AppSettings.read(p, "srv/alice").homeRows)
+        assertFalse(AppSettings.read(p, "srv/alice").seasonalRows)
+        assertEquals("mylist", p[AppSettings.Keys.scopedString(AppSettings.Keys.HOME_ROWS_HIDDEN, "srv/alice")])
+        assertTrue(AppSettings.read(p, "srv/bob").homeRows.isDefault)
+        // Reset to default brings everything back.
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").withHomeRows(HomeRowPrefs()), "srv/alice")
+        assertTrue(AppSettings.read(p, "srv/alice").homeRows.isDefault)
+    }
+
+    @Test fun `seasonal rows turned off before Home rows existed stay hidden`() {
+        val p = mutablePreferencesOf(AppSettings.Keys.scopedBoolean(AppSettings.Keys.SEASONAL_ROWS, "srv/alice") to false)
+        assertEquals(setOf(HomeRowGroup.Seasonal), AppSettings.read(p, "srv/alice").homeRows.hidden)
+    }
+
+    @Test fun `unknown stored home rows are skipped`() {
+        val p = mutablePreferencesOf(AppSettings.Keys.HOME_ROW_ORDER to "genres,live,resume,genres", AppSettings.Keys.HOME_ROWS_HIDDEN to "live")
+        assertEquals(listOf(HomeRowGroup.Genres, HomeRowGroup.ContinueWatching), AppSettings.read(p).homeRowOrder)
+        assertEquals(emptySet<HomeRowGroup>(), AppSettings.read(p).homeRowsHidden)
+    }
+
+    @Test fun `spoiler-free mode is off by default and per profile`() {
+        val p = mutablePreferencesOf()
+        assertFalse(AppSettings.read(p, "srv/alice").spoilerFree)
+        AppSettings.write(p, AppSettings.read(p, "srv/alice").copy(spoilerFree = true), "srv/alice")
+        assertTrue(AppSettings.read(p, "srv/alice").spoilerFree)
+        assertFalse(AppSettings.read(p, "srv/bob").spoilerFree)
+        listOf(AppSettings.Keys.SPOILER_FREE, AppSettings.Keys.HOME_ROW_ORDER, AppSettings.Keys.HOME_ROWS_HIDDEN).forEach {
+            assertTrue(it in AppSettings.Keys.PROFILE)
+        }
     }
 }

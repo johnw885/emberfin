@@ -11,11 +11,14 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.johnw.emberfin.home.HomeRowGroup
+import com.johnw.emberfin.home.HomeRowPrefs
 import com.johnw.emberfin.playback.AudioOutputMode
 import com.johnw.emberfin.playback.FrameRateMode
 import com.johnw.emberfin.playback.PassthroughCodecs
 import com.johnw.emberfin.playback.PlaybackSettings
 import com.johnw.emberfin.playback.SegmentAction
+import com.johnw.emberfin.playback.TimingRange
 import android.util.Log
 import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +34,7 @@ import org.jellyfin.sdk.model.api.MediaSegmentType
  * Every user setting, as one profile sees it. No secrets, so DataStore `emberfin_settings` may be
  * backed up. Two kinds of field:
  * - **This TV** ([maxBitrate], [preferAtmos], [audioOutputMode], [passthroughCodecs],
- *   [ffmpegAudioEnabled], [frameRateMode], [watchNext]): about the TV, the network and the
+ *   [ffmpegAudioEnabled], [frameRateMode], [watchNext], [audioDelayMs]): about the TV, the network and the
  *   sound system, so one value for everybody, stored under the plain key.
  * - **Per profile** (the rest, see [Keys.PROFILE]): taste. Stored under `p/<profile key>/<key>`
  *   and, until a profile changes one, falling back to the plain key (the value from before
@@ -47,6 +50,8 @@ data class AppSettings(
     val frameRateMode: FrameRateMode = FrameRateMode.SEAMLESS,
     /** Publish Continue Watching / Next Up to Google TV's "Continue watching" row (Google TV shows only partner apps there). */
     val watchNext: Boolean = false,
+    /** Sound later than the picture (negative: earlier), set in the player to make up for the TV or receiver. */
+    val audioDelayMs: Int = 0,
     // Per profile
     val segmentActions: Map<MediaSegmentType, SegmentAction> = PlaybackSettings.DEFAULT_SEGMENT_ACTIONS,
     val autoplayNext: Boolean = true,
@@ -54,13 +59,31 @@ data class AppSettings(
     val stillWatching: Boolean = true,
     val subtitleScale: Float = 1f,
     val subtitleBackground: Boolean = true,
+    /** The server draws ASS/SSA subtitles into the picture, with all their styling. */
+    val burnInStyledSubtitles: Boolean = false,
     /** Muted trailers on the billboard (Session 5a plays them). */
     val billboardTrailers: Boolean = true,
     /** The title's theme song, quietly, on series and movie pages. */
     val themeMusic: Boolean = true,
     /** Home's seasonal rows: Christmas Movies and Halloween Movies (see [com.johnw.emberfin.data.Seasons]). */
     val seasonalRows: Boolean = true,
+    /** Home's rows from the top; empty = the default mix. Read and change them through [homeRows]. */
+    val homeRowOrder: List<HomeRowGroup> = emptyList(),
+    /** The rows hidden on Home, except the seasonal ones ([seasonalRows], which is older). */
+    val homeRowsHidden: Set<HomeRowGroup> = emptySet(),
+    /** Hide the picture and synopsis of episodes that weren't started yet (see [com.johnw.emberfin.ui.SpoilerGuard]). */
+    val spoilerFree: Boolean = false,
 ) {
+    /** How Home is arranged, with [seasonalRows] as one of the hidden rows. */
+    val homeRows: HomeRowPrefs
+        get() = HomeRowPrefs(homeRowOrder, if (seasonalRows) homeRowsHidden else homeRowsHidden + HomeRowGroup.Seasonal)
+
+    fun withHomeRows(rows: HomeRowPrefs) = copy(
+        homeRowOrder = rows.order,
+        homeRowsHidden = rows.hidden - HomeRowGroup.Seasonal,
+        seasonalRows = rows.shows(HomeRowGroup.Seasonal),
+    )
+
     fun playback() = PlaybackSettings(
         maxStreamingBitrate = maxBitrate,
         preferAtmos = preferAtmos,
@@ -72,6 +95,8 @@ data class AppSettings(
         audioOutputMode = audioOutputMode,
         passthroughCodecs = passthroughCodecs,
         ffmpegAudioEnabled = ffmpegAudioEnabled,
+        audioDelayMs = audioDelayMs,
+        burnInStyledSubtitles = burnInStyledSubtitles,
     )
 
     companion object {
@@ -99,6 +124,7 @@ data class AppSettings(
                 ffmpegAudioEnabled = p[Keys.FFMPEG_AUDIO_ENABLED] ?: d.ffmpegAudioEnabled,
                 frameRateMode = p[Keys.FRAME_RATE]?.let { v -> FrameRateMode.entries.firstOrNull { it.name == v } } ?: d.frameRateMode,
                 watchNext = p[Keys.WATCH_NEXT] ?: d.watchNext,
+                audioDelayMs = p[Keys.AUDIO_DELAY]?.let(TimingRange.AUDIO_DELAY::clean) ?: d.audioDelayMs,
                 segmentActions = SEGMENT_TYPES.associateWith { type ->
                     mine(Keys.segment(type), Keys::scopedString)?.let { v -> SegmentAction.entries.firstOrNull { it.name == v } }
                         ?: d.segmentActions[type] ?: SegmentAction.IGNORE
@@ -107,11 +133,19 @@ data class AppSettings(
                 stillWatching = mine(Keys.STILL_WATCHING, Keys::scopedBoolean) ?: d.stillWatching,
                 subtitleScale = mine(Keys.SUBTITLE_SCALE, Keys::scopedFloat) ?: d.subtitleScale,
                 subtitleBackground = mine(Keys.SUBTITLE_BACKGROUND, Keys::scopedBoolean) ?: d.subtitleBackground,
+                burnInStyledSubtitles = mine(Keys.BURN_IN_STYLED_SUBTITLES, Keys::scopedBoolean) ?: d.burnInStyledSubtitles,
                 billboardTrailers = mine(Keys.BILLBOARD_TRAILERS, Keys::scopedBoolean) ?: d.billboardTrailers,
                 themeMusic = mine(Keys.THEME_MUSIC, Keys::scopedBoolean) ?: d.themeMusic,
                 seasonalRows = mine(Keys.SEASONAL_ROWS, Keys::scopedBoolean) ?: d.seasonalRows,
+                homeRowOrder = mine(Keys.HOME_ROW_ORDER, Keys::scopedString)?.let(::rowGroups) ?: d.homeRowOrder,
+                homeRowsHidden = mine(Keys.HOME_ROWS_HIDDEN, Keys::scopedString)?.let(::rowGroups)?.toSet() ?: d.homeRowsHidden,
+                spoilerFree = mine(Keys.SPOILER_FREE, Keys::scopedBoolean) ?: d.spoilerFree,
             )
         }
+
+        /** Stored as "resume,nextup,…"; ids this version doesn't know are skipped. */
+        private fun rowGroups(stored: String): List<HomeRowGroup> = stored.split(',').mapNotNull(HomeRowGroup::fromId).distinct()
+        private fun stored(groups: Collection<HomeRowGroup>): String = groups.joinToString(",") { it.id }
 
         /** True when [profile] (or shared preferences) explicitly customized subtitle scale or background. */
         fun hasCustomSubtitles(p: Preferences, profile: String? = null): Boolean {
@@ -147,14 +181,19 @@ data class AppSettings(
             p[Keys.FFMPEG_AUDIO_ENABLED] = s.ffmpegAudioEnabled
             p[Keys.FRAME_RATE] = s.frameRateMode.name
             p[Keys.WATCH_NEXT] = s.watchNext
+            p[Keys.AUDIO_DELAY] = s.audioDelayMs
             s.segmentActions.forEach { (type, action) -> mine(Keys.segment(type), Keys::scopedString, action.name, before.segmentActions[type]?.name) }
             mine(Keys.AUTOPLAY_NEXT, Keys::scopedBoolean, s.autoplayNext, before.autoplayNext)
             mine(Keys.STILL_WATCHING, Keys::scopedBoolean, s.stillWatching, before.stillWatching)
             mine(Keys.SUBTITLE_SCALE, Keys::scopedFloat, s.subtitleScale, before.subtitleScale)
             mine(Keys.SUBTITLE_BACKGROUND, Keys::scopedBoolean, s.subtitleBackground, before.subtitleBackground)
+            mine(Keys.BURN_IN_STYLED_SUBTITLES, Keys::scopedBoolean, s.burnInStyledSubtitles, before.burnInStyledSubtitles)
             mine(Keys.BILLBOARD_TRAILERS, Keys::scopedBoolean, s.billboardTrailers, before.billboardTrailers)
             mine(Keys.THEME_MUSIC, Keys::scopedBoolean, s.themeMusic, before.themeMusic)
             mine(Keys.SEASONAL_ROWS, Keys::scopedBoolean, s.seasonalRows, before.seasonalRows)
+            mine(Keys.HOME_ROW_ORDER, Keys::scopedString, stored(s.homeRowOrder), stored(before.homeRowOrder))
+            mine(Keys.HOME_ROWS_HIDDEN, Keys::scopedString, stored(s.homeRowsHidden), stored(before.homeRowsHidden))
+            mine(Keys.SPOILER_FREE, Keys::scopedBoolean, s.spoilerFree, before.spoilerFree)
         }
 
         /** Removes every per-profile key belonging to [profileKey]. */
@@ -178,18 +217,23 @@ data class AppSettings(
         val FFMPEG_AUDIO_ENABLED = booleanPreferencesKey("ffmpeg_audio_enabled")
         val FRAME_RATE = stringPreferencesKey("frame_rate_mode")
         val WATCH_NEXT = booleanPreferencesKey("watch_next")
+        val AUDIO_DELAY = intPreferencesKey("audio_delay_ms")
         val AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
         val STILL_WATCHING = booleanPreferencesKey("still_watching")
         val SUBTITLE_SCALE = floatPreferencesKey("subtitle_scale")
         val SUBTITLE_BACKGROUND = booleanPreferencesKey("subtitle_background")
+        val BURN_IN_STYLED_SUBTITLES = booleanPreferencesKey("burn_in_styled_subtitles")
         val BILLBOARD_TRAILERS = booleanPreferencesKey("billboard_trailers")
         val THEME_MUSIC = booleanPreferencesKey("theme_music")
         val SEASONAL_ROWS = booleanPreferencesKey("seasonal_rows")
+        val HOME_ROW_ORDER = stringPreferencesKey("home_row_order")
+        val HOME_ROWS_HIDDEN = stringPreferencesKey("home_rows_hidden")
+        val SPOILER_FREE = booleanPreferencesKey("spoiler_free")
         fun segment(type: MediaSegmentType) = stringPreferencesKey("segment_${type.name.lowercase()}")
 
         /** The per-profile keys (the TV-wide ones are stored at top level). */
         val PROFILE: List<Preferences.Key<*>> =
-            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BILLBOARD_TRAILERS, THEME_MUSIC, SEASONAL_ROWS) + SEGMENT_TYPES.map(::segment)
+            listOf(AUTOPLAY_NEXT, STILL_WATCHING, SUBTITLE_SCALE, SUBTITLE_BACKGROUND, BURN_IN_STYLED_SUBTITLES, BILLBOARD_TRAILERS, THEME_MUSIC, SEASONAL_ROWS, HOME_ROW_ORDER, HOME_ROWS_HIDDEN, SPOILER_FREE) + SEGMENT_TYPES.map(::segment)
 
         fun profilePrefix(profile: String): String = "p/$profile/"
 

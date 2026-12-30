@@ -4,9 +4,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.johnw.emberfin.playback.AudioPlaybackMode
 import com.johnw.emberfin.playback.TrickplayFrame
+import com.johnw.emberfin.ui.Art
 import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ChapterInfo
 import org.jellyfin.sdk.model.api.MediaProtocol
 import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaSourceType
@@ -19,6 +21,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 class PlayerIntegrationTest {
     private val itemId1 = UUID(0L, 1L)
@@ -114,5 +117,22 @@ class PlayerIntegrationTest {
         assertFalse(PlayerViewModel.hasAudioStream(item, 3, "src-1"))
         assertTrue(PlayerViewModel.hasAudioStream(item, 3, null))
         assertFalse(PlayerViewModel.hasAudioStream(item, 99, "src-1"))
+    }
+
+    @Test fun `chapters need a name, their order and company`() {
+        fun chapter(startMs: Long, name: String?, tag: String? = null) = ChapterInfo(startPositionTicks = startMs * 10_000, name = name, imageDateModified = LocalDateTime.MIN, imageTag = tag)
+        val item = BaseItemDto(id = itemId1, type = BaseItemKind.MOVIE, chapters = listOf(chapter(0, "Opening", "t0"), chapter(90_000, " ")))
+        val still = { index: Int, tag: String -> Art("$index/$tag") }
+        assertEquals(
+            listOf(Chapter("Opening", 0, Art("0/t0")), Chapter("Chapter 2", 90_000, null)),
+            PlayerViewModel.chapters(item, still),
+        )
+        assertTrue(PlayerViewModel.chapters(item.copy(chapters = item.chapters?.take(1)), still).isEmpty())
+        assertTrue(PlayerViewModel.chapters(item.copy(chapters = null), still).isEmpty())
+    }
+
+    @Test fun `each version keeps its id beside its label`() {
+        val options = PlayerViewModel.versionOptions(listOf(source("a").copy(name = "Theatrical"), source("b").copy(name = "Extended")))
+        assertEquals(listOf(VersionOption("a", "Theatrical"), VersionOption("b", "Extended")), options)
     }
 }

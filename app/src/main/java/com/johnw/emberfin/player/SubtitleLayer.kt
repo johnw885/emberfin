@@ -31,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
@@ -170,6 +172,8 @@ private fun CaptioningManager.snapshot(): SystemCaptionDefaults {
  * not customized Emberfin's subtitle settings.
  *
  * @param videoAspect width/height of the picture, so cues land inside the letterboxed frame.
+ * @param pictureSize how the picture fills the screen. Bitmap cues are placed and sized with it; text
+ *   keeps to the part of the picture that's on screen.
  */
 @Composable
 fun SubtitleLayer(
@@ -179,6 +183,7 @@ fun SubtitleLayer(
     background: Boolean,
     liftForOverlay: Boolean,
     hasCustomSubtitles: Boolean = true,
+    pictureSize: PictureSize = PictureSize.FIT,
 ) {
     if (cues.isEmpty()) return
     val context = LocalContext.current
@@ -200,20 +205,27 @@ fun SubtitleLayer(
         val density = LocalDensity.current
         val screenW = constraints.maxWidth.toFloat()
         val screenH = constraints.maxHeight.toFloat()
-        val aspect = if (videoAspect > 0f) videoAspect else screenW / screenH
-        val (frameW, frameH) = if (screenW / screenH > aspect) (screenH * aspect) to screenH else screenW to (screenW / aspect)
+        val (frameW, frameH) = PictureSizing.of(pictureSize, videoAspect, screenW, screenH)
         val frameX = (screenW - frameW) / 2
         val frameY = (screenH - frameH) / 2
+        // A zoomed picture is taller than the screen; text goes by what's visible of it.
+        val visibleY = frameY.coerceAtLeast(0f)
+        val visibleH = screenH - 2 * visibleY
 
-        cues.filter { it.bitmap != null }.forEach { cue ->
+        val bitmapRects = cues.filter { it.bitmap != null }.map { cue ->
             val bmp = cue.bitmap!!
             val w = if (cue.size != Cue.DIMEN_UNSET) cue.size * frameW else bmp.width.toFloat()
             val h = if (cue.bitmapHeight != Cue.DIMEN_UNSET) cue.bitmapHeight * frameH else w * bmp.height / bmp.width
             val x = frameX + anchored(cue.position.takeIf { it != Cue.DIMEN_UNSET } ?: 0.5f, cue.positionAnchor, w / frameW) * frameW
             val y = frameY + anchored(cue.line.takeIf { it != Cue.DIMEN_UNSET && cue.lineType == Cue.LINE_TYPE_FRACTION } ?: 0.9f, cue.lineAnchor, h / frameH) * frameH
-            val image = bmp.asImageBitmap()
+            bmp.asImageBitmap() to Rect(Offset(x, y), Size(w, h))
+        }
+        // Lifted together, so lines that come as separate pictures keep their distance.
+        val lift = if (liftForOverlay) bitmapLift(bitmapRects.map { it.second }, screenH) else 0f
+        bitmapRects.forEach { (image, rect) ->
+            val y = if (rect.center.y > screenH / 2) rect.top - lift else rect.top
             with(density) {
-                Canvas(Modifier.offset { IntOffset(x.toInt(), y.toInt()) }.size(w.toDp(), h.toDp())) {
+                Canvas(Modifier.offset { IntOffset(rect.left.toInt(), y.toInt()) }.size(rect.width.toDp(), rect.height.toDp())) {
                     drawImage(image, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
                 }
             }
@@ -229,22 +241,22 @@ fun SubtitleLayer(
         )
 
         if (topCues.isNotEmpty()) {
-            val topInset = frameY + frameH * 0.06f
+            val topInset = visibleY + visibleH * PlayerDimens.SUBTITLE_INSET
             Column(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = with(density) { topInset.toDp() }, start = 96.dp, end = 96.dp),
+                    .padding(top = with(density) { topInset.toDp() }, start = PlayerDimens.SubtitleSide, end = PlayerDimens.SubtitleSide),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 CueColumnItems(topCues, style.backgroundColor, textStyle)
             }
         }
         if (bottomCues.isNotEmpty()) {
-            val bottomInset = (screenH - (frameY + frameH)) + frameH * 0.06f + if (liftForOverlay) screenH * 0.18f else 0f
+            val bottomInset = visibleY + visibleH * PlayerDimens.SUBTITLE_INSET + if (liftForOverlay) screenH * PlayerDimens.SUBTITLE_LIFT else 0f
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = with(density) { bottomInset.toDp() }, start = 96.dp, end = 96.dp),
+                    .padding(bottom = with(density) { bottomInset.toDp() }, start = PlayerDimens.SubtitleSide, end = PlayerDimens.SubtitleSide),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 CueColumnItems(bottomCues, style.backgroundColor, textStyle)
@@ -272,4 +284,10 @@ private fun anchored(value: Float, anchor: Int, extent: Float): Float = when (an
     Cue.ANCHOR_TYPE_MIDDLE -> value - extent / 2
     Cue.ANCHOR_TYPE_END -> value - extent
     else -> value
+}
+
+/** How far picture subtitles in the lower half move up to clear the seek bar, in pixels; 0 when they already do. */
+internal fun bitmapLift(rects: List<Rect>, screenH: Float): Float {
+    val lowest = rects.filter { it.center.y > screenH / 2 }.maxOfOrNull { it.bottom } ?: return 0f
+    return (lowest - screenH * (1 - PlayerDimens.SUBTITLE_INSET - PlayerDimens.SUBTITLE_LIFT)).coerceAtLeast(0f)
 }

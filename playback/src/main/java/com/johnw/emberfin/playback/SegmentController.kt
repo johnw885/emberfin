@@ -9,6 +9,16 @@ data class Segment(val type: MediaSegmentType, val startMs: Long, val endMs: Lon
 
     companion object {
         fun from(dto: MediaSegmentDto) = Segment(dto.type, dto.startTicks / 10_000, dto.endTicks / 10_000)
+
+        /**
+         * The [segments] to shade on the seek bar of a title of [durationMs]: no detection noise, no
+         * credits that start too early to be true (see [CreditsWindow]), nothing past the end.
+         */
+        fun forSeekBar(segments: List<Segment>, durationMs: Long): List<Segment> = segments
+            .filter { it.lengthMs >= SegmentController.MIN_SEGMENT_MS && it.startMs < durationMs }
+            .filter { it.type != MediaSegmentType.OUTRO || CreditsWindow.isPlausible(it.startMs, durationMs) }
+            .map { it.copy(endMs = it.endMs.coerceAtMost(durationMs)) }
+            .sortedBy { it.startMs }
     }
 }
 

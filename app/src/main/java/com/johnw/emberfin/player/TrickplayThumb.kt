@@ -1,23 +1,23 @@
 package com.johnw.emberfin.player
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -46,6 +46,20 @@ class TrickplaySheets {
     val cache = LruCache<TrickplaySheetKey, Bitmap>(3)
 }
 
+internal fun Trickplay.sheetKey(sheetIndex: Int) = TrickplaySheetKey(itemId, mediaSourceId, sheetIndex)
+
+/** Loads one tile sheet (Coil, with the auth header the trickplay endpoint needs); null when that fails. */
+internal suspend fun loadTrickplaySheet(context: Context, trickplay: Trickplay, sheetIndex: Int, api: ApiClient, authorizationHeader: String): Bitmap? {
+    val request = ImageRequest.Builder(context)
+        .data(trickplay.sheetUrl(api, sheetIndex))
+        .httpHeaders(NetworkHeaders.Builder().set("Authorization", authorizationHeader).build())
+        .allowHardware(false)
+        .bitmapConfig(Bitmap.Config.RGB_565)
+        .memoryCachePolicy(CachePolicy.DISABLED)
+        .build()
+    return SingletonImageLoader.get(context).execute(request).image?.toBitmap()
+}
+
 /**
  * Computes safe crop bounds within [imgWidth]x[imgHeight] for [frame], returning null if the
  * frame origin or size falls outside the bitmap.
@@ -60,26 +74,18 @@ internal fun computeTrickplayCrop(imgWidth: Int, imgHeight: Int, frame: Trickpla
 }
 
 /**
- * The scrub preview: loads the tile sheet holding [positionMs] (Coil, with the auth header the
- * trickplay endpoint needs) and draws just that thumbnail.
+ * The scrub preview: loads the tile sheet holding [positionMs] and draws just that thumbnail.
  */
 @Composable
-fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, authorizationHeader: String, sheets: TrickplaySheets, width: Dp = 320.dp) {
+fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, authorizationHeader: String, sheets: TrickplaySheets, width: Dp = PlayerDimens.ThumbWidth) {
     val context = LocalContext.current
     val frame = trickplay.frameAt(positionMs)
-    val key = TrickplaySheetKey(trickplay.itemId, trickplay.mediaSourceId, frame.sheetIndex)
+    val key = trickplay.sheetKey(frame.sheetIndex)
     // The sheet is kept with its item/source/index key: while the next sheet loads (or after switching
     // items), the old sheet must not be drawn at the new frame's offsets.
     val loaded by produceState(sheets.cache.get(key)?.let { key to it }, key) {
         sheets.cache.get(key)?.let { value = key to it; return@produceState }
-        val request = ImageRequest.Builder(context)
-            .data(trickplay.sheetUrl(api, frame.sheetIndex))
-            .httpHeaders(NetworkHeaders.Builder().set("Authorization", authorizationHeader).build())
-            .allowHardware(false)
-            .bitmapConfig(Bitmap.Config.RGB_565)
-            .memoryCachePolicy(CachePolicy.DISABLED)
-            .build()
-        val bitmap = SingletonImageLoader.get(context).execute(request).image?.toBitmap()
+        val bitmap = loadTrickplaySheet(context, trickplay, frame.sheetIndex, api, authorizationHeader)
         if (bitmap != null) {
             sheets.cache.put(key, bitmap)
             value = key to bitmap
@@ -91,7 +97,8 @@ fun TrickplayThumb(trickplay: Trickplay, positionMs: Long, api: ApiClient, autho
     Canvas(
         Modifier
             .size(width, height)
-            .border(2.dp, Color.White, RoundedCornerShape(4.dp)),
+            .clip(PlayerButtonShape)
+            .border(PlayerDimens.ThumbBorder, Color.White, PlayerButtonShape),
     ) {
         val img = image ?: return@Canvas
         val (srcOffset, srcSize) = computeTrickplayCrop(img.width, img.height, frame) ?: return@Canvas

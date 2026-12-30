@@ -8,14 +8,19 @@ import java.util.UUID
  *
  * [startMs] is where the current item was asked to start ([PlayerArgs.RESUME] = the server's
  * resume point); [retryTarget] falls back to it when the item never got as far as the player.
+ * [shuffled]: the items are in random order, so nothing follows the last one.
  */
-class PlayQueue(items: List<UUID>, start: UUID, startMs: Long = PlayerArgs.RESUME) {
+class PlayQueue(items: List<UUID>, start: UUID, startMs: Long = PlayerArgs.RESUME, shuffled: Boolean = false) {
     private val list: MutableList<UUID> = items.ifEmpty { listOf(start) }.toMutableList()
 
     var index: Int = list.indexOf(start).let { if (it >= 0) it else 0.also { list.add(0, start) } }
         private set
 
     var startMs: Long = startMs
+        private set
+
+    /** True until an episode is picked by hand ([replaceWith]): from there the series goes on in order. */
+    var shuffled: Boolean = shuffled
         private set
 
     val items: List<UUID> get() = list.toList()
@@ -48,6 +53,7 @@ class PlayQueue(items: List<UUID>, start: UUID, startMs: Long = PlayerArgs.RESUM
         list.add(id)
         index = 0
         startMs = fromMs
+        shuffled = false
         return id
     }
 

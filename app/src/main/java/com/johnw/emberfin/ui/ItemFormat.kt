@@ -6,6 +6,7 @@ import com.johnw.emberfin.playback.AudioTrackPolicy
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.MediaStream
 import org.jellyfin.sdk.model.api.MediaStreamType
 
 /** Turns SDK items into the strings and art the browse screens show. */
@@ -148,6 +149,15 @@ object ItemFormat {
     /** The age rating ("PG-13", "TV-MA"), null when missing. */
     fun ageRating(item: BaseItemDto): String? = item.officialRating?.trim()?.takeIf { it.isNotEmpty() }
 
+    /** "Dolby Vision", "HDR10+", "HDR10" or "HLG": what [video] plays as. Null for a normal picture. */
+    fun videoRange(video: MediaStream?): String? = when (val range = video?.videoRangeType?.toString().orEmpty()) {
+        "DOVI", "DOVIWithHDR10", "DOVIWithHLG", "DOVIWithSDR", "DOVIWithHDR10Plus" -> "Dolby Vision"
+        "HDR10Plus" -> "HDR10+"
+        "HDR10", "DOVIWithEL", "DOVIWithELHDR10Plus", "DOVIInvalid" -> "HDR10"
+        "HLG" -> "HLG"
+        else -> if (range.startsWith("DOVI")) "HDR10" else null
+    }
+
     /**
      * Quality badges from the first media source: 4K/HD, Dolby Vision / HDR10+ / HDR10 / HLG,
      * Atmos, 5.1 and CC.
@@ -159,13 +169,7 @@ object ItemFormat {
         return buildList {
             val w = video?.width ?: 0
             if (w >= 3200) add("4K") else if (w >= 1200) add("HD")
-            when (val range = video?.videoRangeType?.toString().orEmpty()) {
-                "DOVI", "DOVIWithHDR10", "DOVIWithHLG", "DOVIWithSDR", "DOVIWithHDR10Plus" -> add("Dolby Vision")
-                "HDR10Plus" -> add("HDR10+")
-                "HDR10", "DOVIWithEL", "DOVIWithELHDR10Plus", "DOVIInvalid" -> add("HDR10")
-                "HLG" -> add("HLG")
-                else -> if (range.startsWith("DOVI")) add("HDR10")
-            }
+            videoRange(video)?.let { add(it) }
             val atmos = audio.any { a ->
                 AudioTrackPolicy.isAtmos(a) || a.title?.contains("Atmos", ignoreCase = true) == true
             }

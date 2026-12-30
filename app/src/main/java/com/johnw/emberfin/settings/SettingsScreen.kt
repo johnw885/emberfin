@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +62,10 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
     var changingServer by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
+    // Back from the Home rows screen: the focus returns to its row instead of the top.
+    var inHomeRows by rememberSaveable { mutableStateOf(false) }
     BackHandler { nav.back() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) { if (!inHomeRows) runCatching { first.requestFocus() } }
 
     fun <T> pick(title: String, options: List<Option<T>>, current: T, apply: (AppSettings, T) -> AppSettings) {
         choice = OpenChoice(title, options.map { it.label }, options.indexOfFirst { it.value == current }) { i ->
@@ -228,6 +231,14 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                     vm.update { it.copy(subtitleBackground = !it.subtitleBackground) }
                 }
             }
+            item {
+                SettingRow(
+                    "Burn in styled (ASS) subtitles", onOff(s.burnInStyledSubtitles),
+                    hint = "The server must convert the video: HDR can be lost and 4K can stutter",
+                ) {
+                    vm.update { it.copy(burnInStyledSubtitles = !it.burnInStyledSubtitles) }
+                }
+            }
 
             item {
                 SettingRow("Play trailers on the billboard", onOff(s.billboardTrailers), hint = "Muted, after a few seconds on a title") {
@@ -240,8 +251,19 @@ fun SettingsScreen(nav: AppNavigator, vm: SettingsViewModel = koinViewModel()) {
                 }
             }
             item {
-                SettingRow("Seasonal rows on Home", onOff(s.seasonalRows), hint = "Christmas Movies from mid-November, Halloween Movies in October") {
-                    vm.update { it.copy(seasonalRows = !it.seasonalRows) }
+                val homeRows = remember { FocusRequester() }
+                SettingRow(
+                    "Home rows", if (s.homeRows.isDefault) "Default" else "Customized",
+                    hint = "Which rows Home shows, and in what order", modifier = Modifier.focusRequester(homeRows),
+                ) {
+                    inHomeRows = true
+                    nav.homeRows()
+                }
+                LaunchedEffect(Unit) { if (inHomeRows) { runCatching { homeRows.requestFocus() }; inHomeRows = false } }
+            }
+            item {
+                SettingRow("Spoiler-free mode", onOff(s.spoilerFree), hint = "Hides the picture and synopsis of episodes you haven't started") {
+                    vm.update { it.copy(spoilerFree = !it.spoilerFree) }
                 }
             }
 

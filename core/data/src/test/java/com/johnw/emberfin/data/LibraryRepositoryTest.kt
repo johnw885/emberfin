@@ -5,6 +5,7 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.CollectionType
 import org.jellyfin.sdk.model.api.ItemSortBy
+import org.jellyfin.sdk.model.api.LocationType
 import org.jellyfin.sdk.model.api.SortOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -139,5 +140,23 @@ class LibraryRepositoryTest {
         assertTrue(LibraryRepository.canDirectPlayTrailerContainer(null))
         assertFalse(LibraryRepository.canDirectPlayTrailerContainer("avi"))
         assertFalse(LibraryRepository.canDirectPlayTrailerContainer("wmv"))
+    }
+
+    @Test fun `shuffle asks for random episodes the server has, across seasons`() {
+        val r = LibraryRepository().shuffleRequest(uuid(1), uuid(2), limit = 100)
+        assertEquals(uuid(2), r.parentId)
+        assertEquals(true, r.recursive)
+        assertEquals(false, r.isMissing)
+        assertEquals(listOf(BaseItemKind.EPISODE), r.includeItemTypes?.toList())
+        assertEquals(listOf(ItemSortBy.RANDOM), r.sortBy?.toList())
+        assertEquals(200, r.limit)
+    }
+
+    @Test fun `shuffle leaves out specials, missing episodes and duplicates, up to the limit`() {
+        val special = episode(1, season = 0)
+        val missing = episode(2).copy(locationType = LocationType.VIRTUAL)
+        val regular = listOf(episode(5, season = 2), episode(3), episode(4, season = null))
+        assertEquals(regular, LibraryRepository.pickShuffled(listOf(special, missing) + regular + regular.first(), limit = 10))
+        assertEquals(regular.take(2), LibraryRepository.pickShuffled(regular, limit = 2))
     }
 }

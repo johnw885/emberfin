@@ -8,6 +8,7 @@ import org.jellyfin.sdk.model.api.PlaybackErrorCode
 import org.jellyfin.sdk.model.api.PlaybackInfoResponse
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -109,5 +110,15 @@ class PlaybackNegotiatorTest {
     @Test fun `preferred language follows the server's default audio track`() {
         assertEquals("eng", PlaybackNegotiator.preferredLanguage(source(defaultAudio = 1)))
         assertNull(PlaybackNegotiator.preferredLanguage(source(defaultAudio = null)))
+    }
+
+    @Test fun `a stream says whether the server makes a new picture`() {
+        fun converts(reasons: String) = PlaybackNegotiator.decide(
+            response(source(directPlay = false, transcodingUrl = "/master.m3u8?TranscodeReasons=$reasons")), request, base, staticUrl,
+        ).convertsVideo
+        assertTrue(converts("AudioCodecNotSupported,ContainerBitrateExceedsLimit"))
+        assertTrue(converts("VideoRangeTypeNotSupported"))
+        assertFalse(converts("AudioCodecNotSupported,AudioBitrateNotSupported"))
+        assertFalse(PlaybackNegotiator.decide(response(source(directPlay = true)), request, base, staticUrl).convertsVideo)
     }
 }

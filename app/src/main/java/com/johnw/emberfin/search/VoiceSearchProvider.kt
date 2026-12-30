@@ -10,6 +10,8 @@ import android.util.Log
 import com.johnw.emberfin.EmberfinApp
 import com.johnw.emberfin.data.ImageUrls
 import com.johnw.emberfin.data.runCatchingCancellable
+import com.johnw.emberfin.ui.SpoilerGuard
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -36,7 +38,9 @@ class VoiceSearchProvider : ContentProvider() {
                     // profile's titles stay out of system search until someone unlocks it.
                     val session = app.sessions.backgroundSession() ?: return@runCatchingCancellable emptyList()
                     val items = app.library.search(session, term, limit = limit * 2)
-                    VoiceSearchRows.from(items, { ImageUrls.landscape(session.api, it)?.url ?: ImageUrls.poster(session.api, it)?.url }, limit)
+                    // Read from disk: this may be the first thing the app does, before the settings are in memory.
+                    val spoilers = SpoilerGuard(app.settings.settings(session.account.key).first().spoilerFree)
+                    VoiceSearchRows.from(items, { ImageUrls.landscape(session.api, it)?.url ?: ImageUrls.poster(session.api, it)?.url }, limit, spoilers)
                 }.onFailure { Log.w(TAG, "Search failed", it) }.getOrDefault(emptyList())
             } ?: emptyList()
         }

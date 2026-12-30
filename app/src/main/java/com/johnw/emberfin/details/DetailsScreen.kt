@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +69,7 @@ import com.johnw.emberfin.ui.EpisodeTile
 import com.johnw.emberfin.ui.HeroScrims
 import com.johnw.emberfin.ui.ItemFormat
 import com.johnw.emberfin.ui.KenBurnsBackdrop
+import com.johnw.emberfin.ui.LocalSpoilerGuard
 import com.johnw.emberfin.ui.MetaLine
 import com.johnw.emberfin.ui.NavItem
 import com.johnw.emberfin.ui.PersonTile
@@ -74,12 +77,15 @@ import com.johnw.emberfin.ui.PosterTile
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinIcons
 import com.johnw.emberfin.ui.EmberfinType
+import com.johnw.emberfin.ui.VersionLabels
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PersonKind
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+import kotlinx.coroutines.launch
 
 /**
  * Details: backdrop, logo, metadata and badges, synopsis, [Play/Resume] [Restart] [Trailer]
@@ -91,6 +97,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
     val state by vm.state.collectAsStateWithLifecycle()
     val title = state.title
     val api = vm.session.api
+    val spoilers = LocalSpoilerGuard.current
     val listState = rememberLazyListState()
     val restore = remember { FocusRequester() }
     val playItem: (String, Long, List<String>) -> Unit = remember(nav) {
@@ -116,7 +123,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
             return@Box
         }
         // A new collection or playlist has no art of its own: borrow its first item's.
-        KenBurnsBackdrop(ItemFormat.backdrop(api, title) ?: state.children.firstOrNull()?.let { ItemFormat.backdrop(api, it) }, Modifier.fillMaxSize())
+        KenBurnsBackdrop(spoilers.backdrop(api, title) ?: state.children.firstOrNull()?.let { spoilers.backdrop(api, it) }, Modifier.fillMaxSize())
         HeroScrims(strength = 1f)
         ScrolledDim(listState)
 
@@ -145,10 +152,10 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                             }
                             PivotRow(state.episodes, key = { _, ep -> ep.id.toString() }) { _, ep, m ->
                                 EpisodeTile(
-                                    art = ItemFormat.landscape(api, ep),
+                                    art = spoilers.landscape(api, ep),
                                     title = listOfNotNull(ep.indexNumber?.let { "$it." }, ep.name).joinToString(" "),
                                     meta = ItemFormat.remaining(ep) ?: ItemFormat.runtime(ep.runTimeTicks),
-                                    overview = ep.overview,
+                                    overview = spoilers.overview(ep),
                                     progress = ItemFormat.progress(ep),
                                     played = ItemFormat.played(ep),
                                     onLongClick = com.johnw.emberfin.browse.itemMenuAction(ep),
@@ -167,7 +174,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                         Section(label, Modifier.section(i)) {
                             PivotRow(state.children, key = { idx, c -> c.playlistItemId ?: "${c.id}-$idx" }) { idx, c, m ->
                                 PosterTile(
-                                    art = ItemFormat.poster(api, c), title = ItemFormat.title(c),
+                                    art = spoilers.poster(api, c), title = ItemFormat.title(c),
                                     progress = ItemFormat.progress(c), played = ItemFormat.played(c),
                                     onLongClick = com.johnw.emberfin.browse.itemMenuAction(c),
                                     onClick = { com.johnw.emberfin.shell.openItem(nav, c) }, modifier = m.track("child:${c.playlistItemId ?: "${c.id}-$idx"}"),
@@ -211,7 +218,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                     }
                 }
 
-                item(key = "about") { About(state.playTarget ?: title, title) }
+                item(key = "about") { About(state.playable ?: title, title) }
             }
         }
         }
@@ -271,6 +278,7 @@ private fun <T> PivotRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Header(
     vm: DetailsViewModel,
@@ -282,7 +290,7 @@ private fun Header(
     track: (String) -> Modifier,
 ) {
     val api = vm.session.api
-    val target = state.playTarget
+    val target = state.playable
     // Badges come from the thing that plays (the movie, or the episode for a series).
     val badgeSource = target?.takeIf { it.mediaSources != null || it.mediaStreams != null } ?: title
     Column(modifier.fillMaxWidth().height(500.dp).padding(start = Dimens.ScreenPadding, top = 56.dp)) {
@@ -298,7 +306,7 @@ private fun Header(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            title.overview.orEmpty(), style = EmberfinType.body, color = Emberfin.colors.onBackground.copy(alpha = 0.88f),
+            LocalSpoilerGuard.current.overview(title).orEmpty(), style = EmberfinType.body, color = Emberfin.colors.onBackground.copy(alpha = 0.88f),
             maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 500.dp),
         )
         if (target != null && title.type == BaseItemKind.SERIES) {
@@ -310,7 +318,11 @@ private fun Header(
             }
         }
         Spacer(Modifier.height(18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.stopHorizontalExit()) {
+        // Wraps onto a second line when they don't all fit (a half-watched series has the most).
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(end = Dimens.ScreenPadding).stopHorizontalExit(),
+        ) {
             val targetIsContainer = target != null && isContainerKind(target.type)
             val resumeAt = target?.userData?.playbackPositionTicks ?: 0
             val resume = !targetIsContainer && resumeAt > 0 && ItemFormat.progress(target!!) != null
@@ -319,13 +331,17 @@ private fun Header(
                 onClick = {
                     target?.let {
                         if (isContainerKind(it.type)) com.johnw.emberfin.shell.openItem(nav, it)
-                        else playItem(it.id.toString(), PlayerArgs.RESUME, state.playQueue)
+                        else nav.play(it.id.toString(), PlayerArgs.RESUME, state.playQueue, mediaSourceId = state.pickedVersion)
                     }
                 },
                 modifier = track("play"),
             )
             if (resume) {
-                ActionButton("Restart", icon = EmberfinIcons.Restart, onClick = { playItem(target!!.id.toString(), 0, state.playQueue) }, modifier = track("restart"))
+                ActionButton("Restart", icon = EmberfinIcons.Restart, onClick = { nav.play(target!!.id.toString(), 0, state.playQueue, mediaSourceId = state.pickedVersion) }, modifier = track("restart"))
+            }
+            VersionButton(state.versions, state.pickedVersion, vm::pickVersion, track("version"))
+            if (state.canShuffle) {
+                ShuffleButton(vm::shuffleQueue, onPlay = { queue -> nav.play(queue.first(), PlayerArgs.RESUME, queue, shuffle = true) }, track("shuffle"))
             }
             state.trailerId?.let { id ->
                 ActionButton("Trailer", icon = EmberfinIcons.Episodes, onClick = { playItem(id, 0, emptyList()) }, modifier = track("trailer"))
@@ -343,6 +359,43 @@ private fun Header(
             Spacer(Modifier.height(8.dp))
             Text(EndsAt.label(now, left, is24HourClock()), style = EmberfinType.meta, color = Emberfin.colors.muted)
         }
+    }
+}
+
+/** Plays everything in random order, once [load] has the list. Leaving the page meanwhile cancels it. */
+@Composable
+private fun ShuffleButton(load: suspend () -> List<String>, onPlay: (List<String>) -> Unit, modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    ActionButton(
+        "Shuffle", icon = EmberfinIcons.Shuffle,
+        onClick = {
+            if (!loading) {
+                loading = true
+                scope.launch {
+                    val queue = try { load() } finally { loading = false }
+                    if (queue.isNotEmpty()) onPlay(queue)
+                }
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+/** Which version Play uses, for a title with several ([versions]); OK opens the list. [picked] null = the first, usual one. */
+@Composable
+private fun VersionButton(versions: List<MediaSourceInfo>, picked: String?, onPick: (String) -> Unit, modifier: Modifier) {
+    if (versions.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    val labels = remember(versions) { VersionLabels.of(versions) }
+    val selected = versions.indexOfFirst { it.id == picked }.coerceAtLeast(0)
+    ActionButton(labels[selected], onClick = { open = true }, modifier = modifier.widthIn(max = 300.dp))
+    if (open) {
+        ChoiceDialog(
+            title = "Version", options = labels, selected = selected,
+            onPick = { i -> open = false; versions[i].id?.let(onPick) },
+            onDismiss = { open = false },
+        )
     }
 }
 
