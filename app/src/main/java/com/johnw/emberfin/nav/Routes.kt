@@ -17,6 +17,7 @@ import kotlinx.serialization.Serializable
  * [startMs] -1 = resume from the server's position, 0 = from the start. [queue] (optional) is the
  * whole play list with [itemId] in it, e.g. from a phone's "play on". [audio]/[subtitle] are stream
  * indexes asked for by a remote client ([NO_INDEX] = choose as usual, -1 subtitle = off).
+ * [mediaSourceId]: the version of [itemId] to play (null = the usual one).
  * [shuffle]: [queue] is in random order, so nothing follows its last item.
  */
 @Serializable data class PlayerRoute(
@@ -26,6 +27,7 @@ import kotlinx.serialization.Serializable
     val audio: Int = NO_INDEX,
     val subtitle: Int = NO_INDEX,
     val shuffle: Boolean = false,
+    val mediaSourceId: String? = null,
 ) {
     companion object {
         const val NO_INDEX = -100

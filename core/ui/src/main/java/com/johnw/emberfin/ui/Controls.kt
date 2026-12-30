@@ -32,6 +32,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -77,7 +78,7 @@ fun ActionButton(
         ) {
             if (icon != null) Icon(icon, contentDescription = text, modifier = Modifier.size(18.dp))
             if (icon != null && text != null) Spacer(Modifier.width(8.dp))
-            if (text != null) Text(text, style = EmberfinType.bodyStrong)
+            if (text != null) Text(text, style = EmberfinType.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

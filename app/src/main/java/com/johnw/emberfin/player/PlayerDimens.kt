@@ -39,6 +39,8 @@ object PlayerDimens {
     val SeekTimeStart = 64.dp
     val SeekTimeEnd = 72.dp
     val SeekToButtons = 10.dp
+    /** The cut in the bar where a chapter begins. */
+    val ChapterTick = 2.dp
 
     /** From the bottom of the screen to the top of the seek bar's row. */
     val ControlsHeight = MarginVertical + ButtonHeight + SeekToButtons + SeekRowHeight
@@ -57,6 +59,7 @@ object PlayerDimens {
     val ThumbWidth = 200.dp
     val ThumbBorder = 1.dp
     val ThumbGap = 10.dp
+    val ThumbLabelGap = 6.dp
 
     // Panels.
     val TrackMenuWidth = 560.dp
@@ -65,6 +68,7 @@ object PlayerDimens {
     val MenuRowPaddingVertical = 6.dp
     val MenuCheck = 14.dp
     val MenuCheckGap = 6.dp
+    val SettingsPanelWidth = 380.dp
     val StreamInfoWidth = 480.dp
     val StreamInfoLabelWidth = 120.dp
     val PanelPadding = 16.dp
@@ -73,6 +77,9 @@ object PlayerDimens {
     // Episode and "More like this" cards.
     val CardWidth = 180.dp
     val CardGap = 14.dp
+    val BlankCardIcon = 32.dp
+    /** Above a bottom panel's title, where its scrim fades in. */
+    val PanelFade = 72.dp
     val CardFocusBorder = Dimens.FocusBorder
     const val CARD_FOCUS_SCALE = 1.06f
     val PostPlayTextWidth = 380.dp
@@ -92,6 +99,8 @@ object PlayerType {
     /** Equal-width digits, so running times don't jitter. */
     val time = EmberfinType.meta.copy(fontFeatureSettings = "tnum")
     val button = EmberfinType.meta.copy(fontWeight = FontWeight.SemiBold)
+    /** A delay's value: it changes while the key is held. */
+    val timing = EmberfinType.bodyStrong.copy(fontFeatureSettings = "tnum")
     val pill = EmberfinType.bodyStrong
     val headline = EmberfinType.headline
     val panelTitle = EmberfinType.rowTitle
@@ -100,7 +109,7 @@ object PlayerType {
     val cardTitle = button
     val small = EmberfinType.label.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp)
 
-    val all: List<TextStyle> get() = listOf(title, subtitle, clock, time, button, pill, headline, panelTitle, body, meta, cardTitle, small)
+    val all: List<TextStyle> get() = listOf(title, subtitle, clock, time, button, timing, pill, headline, panelTitle, body, meta, cardTitle, small)
 }
 
 /** Fills used over the video. Focus is always white with [OnFocus] text. */
@@ -112,6 +121,9 @@ object PlayerColors {
     val PillProgress = Color(0x4DFFFFFF)
     val FocusRemaining = Color(0xFFB4B8BE)
     val Track = Color(0x55FFFFFF)
+    /** Intro, recap and credits: over [Track], so that part of the bar is lighter. */
+    val Segment = Color(0x66FFFFFF)
+    val ChapterTick = Color(0xCC000000)
     val Panel = Color(0xF2101418)
     val Card = Color(0xE61B2127)
     val Mark = Color(0x99000000)

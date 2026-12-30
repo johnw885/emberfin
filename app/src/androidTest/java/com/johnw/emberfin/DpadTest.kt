@@ -3,6 +3,7 @@ package com.johnw.emberfin
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyRow
@@ -57,10 +58,24 @@ import com.johnw.emberfin.library.GridContent
 import com.johnw.emberfin.library.GridKind
 import com.johnw.emberfin.library.SimpleGridState
 import com.johnw.emberfin.playback.SegmentUi
+import com.johnw.emberfin.playback.TimingRange
+import com.johnw.emberfin.player.Chapter
+import com.johnw.emberfin.player.ChaptersPanelView
 import com.johnw.emberfin.player.NextUpChoice
+import com.johnw.emberfin.player.PictureSize
+import com.johnw.emberfin.player.PlayerSetting
+import com.johnw.emberfin.player.PlayerSettingLines
 import com.johnw.emberfin.player.PlayerUiState
 import com.johnw.emberfin.player.SegmentPills
+import com.johnw.emberfin.player.SettingsPanelView
+import com.johnw.emberfin.player.TrackMenu
+import com.johnw.emberfin.player.TrackMenuFocus
+import com.johnw.emberfin.player.TrackOption
+import com.johnw.emberfin.player.VersionOption
+import com.johnw.emberfin.player.onChaptersKey
 import com.johnw.emberfin.player.onNextUpKey
+import com.johnw.emberfin.player.onSettingsKey
+import com.johnw.emberfin.player.onTrackMenuKey
 import com.johnw.emberfin.profiles.PinPad
 import com.johnw.emberfin.profiles.TvTextField
 import com.johnw.emberfin.shell.Tab
@@ -342,6 +357,116 @@ class DpadTest {
         }
         node("Next Film").assertIsDisplayed().assertIsNotSelected()
         node("Watch Credits").assertIsNotSelected()
+    }
+
+    /** A panel on one focus target like in the player: [onKey] gets each key code. */
+    private fun showPanel(onKey: (Int) -> Unit, content: @Composable BoxScope.() -> Unit) {
+        val player = FocusRequester()
+        show {
+            Box(
+                Modifier.fillMaxSize().focusRequester(player).focusable().onKeyEvent {
+                    (it.type == KeyEventType.KeyDown).also { down -> if (down) onKey(it.nativeKeyEvent.keyCode) }
+                },
+                content = content,
+            )
+        }
+        rule.runOnIdle { player.requestFocus() }
+        rule.waitForIdle()
+    }
+
+    /** Opens on the playing chapter, scrolled into view; spoiler-free mode hides the names after it. */
+    @Test fun chaptersDrawerOpensOnTheCurrentOneAndPicksAnother() {
+        val chapters = List(12) { Chapter("Part $it", it * 60_000L, art = null) }
+        var focus by mutableStateOf(6)
+        val picked = mutableListOf<Int>()
+        showPanel(onKey = { onChaptersKey(it, focus, chapters.size, onMove = { to -> focus = to }, onPick = { i -> picked += i }) }) {
+            ChaptersPanelView(chapters, focus, current = 6, spoilerFree = true, frames = null)
+        }
+        node("Part 6").assertIsDisplayed().assertIsSelected()
+        node("Now playing").assertIsSelected()
+        node("Part 7").assertDoesNotExist()
+        press(Key.DirectionRight)
+        node("Chapter 8").assertIsDisplayed().assertIsSelected()
+        node("Part 6").assertIsNotSelected()
+        repeat(8) { press(Key.DirectionRight) }
+        node("Chapter 12").assertIsDisplayed().assertIsSelected()
+        press(Key.DirectionCenter)
+        repeat(20) { press(Key.DirectionLeft) }
+        node("Part 0").assertIsDisplayed().assertIsSelected()
+        press(Key.DirectionCenter)
+        assertEquals(listOf(11, 0), picked)
+    }
+
+    /** Version, picture size and quality in one list: the D-pad skips the headings, and the last row scrolls into view. */
+    @Test fun playerSettingsWalkThroughEverySection() {
+        val state = PlayerUiState(versions = listOf(VersionOption("a", "4K"), VersionOption("b", "1080p")), selectedVersion = "b")
+        var size by mutableStateOf(PictureSize.FIT)
+        fun lines() = PlayerSettingLines.of(state, size, tvBitrate = 20_000_000)
+        var focus by mutableStateOf(PlayerSettingLines.start(lines()))
+        val picked = mutableListOf<PlayerSetting>()
+        showPanel(
+            onKey = {
+                onSettingsKey(it, lines(), focus, onMove = { to -> focus = to }, onPick = { setting ->
+                    picked += setting
+                    if (setting is PlayerSetting.Picture) size = setting.size
+                })
+            },
+        ) { SettingsPanelView(lines(), focus) }
+        node("1080p").assertIsDisplayed().assertIsSelected()
+        press(Key.DirectionDown)
+        node("Fit").assertIsSelected()
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        node("Zoom").assertIsDisplayed().assertIsSelected()
+        press(Key.DirectionCenter)
+        assertEquals(PictureSize.ZOOM, size)
+        press(Key.DirectionDown)
+        node("TV setting").assertIsDisplayed().assertIsSelected()
+        repeat(10) { press(Key.DirectionDown) }
+        node("4 Mbps").assertIsDisplayed().assertIsSelected()
+        press(Key.DirectionCenter)
+        assertEquals(listOf(PlayerSetting.Picture(PictureSize.ZOOM), PlayerSetting.Quality(4_000_000)), picked)
+    }
+
+    /** Below the track columns: Left and Right change a delay, OK resets it, Up goes back to the tracks. */
+    @Test fun delayAndTimingRowsChangeWithLeftAndRight() {
+        var state by mutableStateOf(
+            PlayerUiState(
+                audioTracks = listOf(TrackOption(1, "Main")), selectedAudio = 1,
+                subtitleTracks = listOf(TrackOption(2, "Captions")), selectedSubtitle = 2,
+            ),
+        )
+        var focus by mutableStateOf(TrackMenuFocus.on(0, state))
+        showPanel(
+            onKey = {
+                onTrackMenuKey(
+                    it, 0, state, focus, onMove = { to -> focus = to }, onPick = {},
+                    onTiming = { range, ms ->
+                        state = if (range == TimingRange.AUDIO_DELAY) state.copy(audioDelayMs = ms) else state.copy(subtitleOffsetMs = ms)
+                    },
+                )
+            },
+        ) { TrackMenu(state, focus) }
+        node("Main").assertIsSelected()
+        press(Key.DirectionDown)
+        node("Audio delay").assertIsDisplayed().assertIsSelected()
+        press(Key.DirectionRight)
+        press(Key.DirectionRight)
+        node("20 ms later").assertIsSelected()
+        press(Key.DirectionCenter)
+        assertEquals(0, state.audioDelayMs)
+        press(Key.DirectionDown)
+        node("Subtitle timing").assertIsDisplayed().assertIsSelected()
+        press(Key.DirectionLeft)
+        node("0.1 s earlier").assertIsSelected()
+        // Drawn into the picture by the server: the row says so and stays as it is.
+        rule.runOnIdle { state = state.copy(subtitleBurnedIn = true) }
+        press(Key.DirectionLeft)
+        node("Can't be changed").assertIsSelected()
+        assertEquals(-100, state.subtitleOffsetMs)
+        press(Key.DirectionUp)
+        press(Key.DirectionUp)
+        node("Main").assertIsSelected()
     }
 
     /** Settings → Home rows: OK opens a row's menu, and a moved row keeps the focus wherever it lands. */

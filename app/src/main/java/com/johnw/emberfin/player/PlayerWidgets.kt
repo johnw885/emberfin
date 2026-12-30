@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -18,13 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -32,11 +27,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.johnw.emberfin.playback.Segment
 import com.johnw.emberfin.playback.SegmentUi
 import com.johnw.emberfin.ui.EmberfinColors
 import com.johnw.emberfin.ui.EmberfinIcons
@@ -45,7 +43,7 @@ import com.johnw.emberfin.ui.is24HourClock
 import com.johnw.emberfin.ui.rememberMinuteClock
 import org.jellyfin.sdk.model.api.MediaSegmentType
 
-/** Title, paused mark, seek bar and buttons. Drawn over [PlayerScrims]. */
+/** Title, paused mark, seek bar and buttons. Drawn over [PlayerScrims]. [chapterName] is the scrub target's, shown while [scrubbing]. */
 @Composable
 fun BoxScope.PlayerOverlay(
     state: PlayerUiState,
@@ -54,6 +52,7 @@ fun BoxScope.PlayerOverlay(
     playing: Boolean,
     scrubbing: Boolean,
     focus: PlayerFocus,
+    chapterName: String? = null,
     trickplay: @Composable (Long) -> Unit,
 ) {
     // Title, top-left.
@@ -83,7 +82,10 @@ fun BoxScope.PlayerOverlay(
             .padding(horizontal = PlayerDimens.MarginHorizontal)
             .padding(bottom = PlayerDimens.MarginVertical),
     ) {
-        SeekBar(positionMs, durationMs, focused = focus == PlayerFocus.SEEK_BAR, scrubbing = scrubbing, trickplay = trickplay)
+        SeekBar(
+            positionMs, durationMs, state.segments, state.chapters,
+            focused = focus == PlayerFocus.SEEK_BAR, scrubbing = scrubbing, chapterName = chapterName, trickplay = trickplay,
+        )
         Spacer(Modifier.height(PlayerDimens.SeekToButtons))
         Row(verticalAlignment = Alignment.CenterVertically) {
             // The buttons have no box until focused, so their icons line up with the seek bar's times.
@@ -91,12 +93,23 @@ fun BoxScope.PlayerOverlay(
                 Modifier.offset(x = -PlayerDimens.ButtonPadding),
                 horizontalArrangement = Arrangement.spacedBy(PlayerDimens.ButtonGap),
             ) {
-                if (state.isEpisode) OverlayButton("Episodes", EmberfinIcons.Episodes, focus == PlayerFocus.EPISODES)
-                OverlayButton("Audio & Subtitles", EmberfinIcons.Subtitles, focus == PlayerFocus.AUDIO_SUBS)
-                if (state.nextTitle != null) OverlayButton(nextLabel(state.nextIsEpisode), EmberfinIcons.Next, focus == PlayerFocus.NEXT_EPISODE)
+                overlayButtons(state).forEach { button ->
+                    val (label, icon) = when (button) {
+                        PlayerFocus.EPISODES -> "Episodes" to EmberfinIcons.Episodes
+                        PlayerFocus.CHAPTERS -> "Chapters" to EmberfinIcons.Chapters
+                        PlayerFocus.AUDIO_SUBS -> "Audio & Subtitles" to EmberfinIcons.Subtitles
+                        PlayerFocus.SETTINGS -> "Settings" to EmberfinIcons.Settings
+                        PlayerFocus.NEXT_EPISODE -> nextLabel(state.nextIsEpisode) to EmberfinIcons.Next
+                        PlayerFocus.SEEK_BAR, PlayerFocus.PILL -> return@forEach
+                    }
+                    OverlayButton(label, icon, focused = focus == button)
+                }
             }
-            Spacer(Modifier.weight(1f))
-            Text(state.methodLabel, color = EmberfinColors.Muted, style = PlayerType.small, maxLines = 1)
+            // All five buttons, this and "Ends at" take about 775 of the 864 dp; with larger text this one gives way.
+            Text(
+                state.methodLabel, color = EmberfinColors.Muted, style = PlayerType.small, textAlign = TextAlign.End,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
             EndsAtLabel(durationMs, positionMs)
         }
     }
@@ -114,7 +127,17 @@ private fun EndsAtLabel(durationMs: Long, positionMs: Long) {
 }
 
 @Composable
-private fun SeekBar(positionMs: Long, durationMs: Long, focused: Boolean, scrubbing: Boolean, trickplay: @Composable (Long) -> Unit) {
+private fun SeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    segments: List<Segment>,
+    chapters: List<Chapter>,
+    focused: Boolean,
+    scrubbing: Boolean,
+    chapterName: String?,
+    trickplay: @Composable (Long) -> Unit,
+) {
+    val ticks = remember(chapters, durationMs) { ChapterNav.ticks(chapters, durationMs) }
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val accent = EmberfinColors.Accent
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -123,7 +146,16 @@ private fun SeekBar(positionMs: Long, durationMs: Long, focused: Boolean, scrubb
             // Thumbnail above the playhead, kept on screen.
             val thumbX = (PlayerDimens.SeekTimeStart + barWidth * fraction - PlayerDimens.ThumbWidth / 2)
                 .coerceIn(0.dp, maxWidth - PlayerDimens.ThumbWidth)
-            Box(Modifier.offset(x = thumbX).aboveParent()) { trickplay(positionMs) }
+            Column(Modifier.offset(x = thumbX).aboveParent().width(PlayerDimens.ThumbWidth), horizontalAlignment = Alignment.CenterHorizontally) {
+                chapterName?.let {
+                    Text(
+                        it, color = Color.White, style = PlayerType.button, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.background(PlayerColors.Mark, PlayerButtonShape).padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                    Spacer(Modifier.height(PlayerDimens.ThumbLabelGap))
+                }
+                trickplay(positionMs)
+            }
         }
         Row(Modifier.height(PlayerDimens.SeekRowHeight), verticalAlignment = Alignment.CenterVertically) {
             Text(formatTime(positionMs), color = Color.White, style = PlayerType.time, maxLines = 1, modifier = Modifier.width(PlayerDimens.SeekTimeStart))
@@ -134,7 +166,14 @@ private fun SeekBar(positionMs: Long, durationMs: Long, focused: Boolean, scrubb
                 val top = Offset(0f, (size.height - thickness) / 2)
                 val played = size.width * fraction
                 drawRoundRect(PlayerColors.Track, top, Size(size.width, thickness), corner)
+                if (durationMs > 0) segments.forEach {
+                    val start = size.width * (it.startMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                    val end = size.width * (it.endMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                    drawRect(PlayerColors.Segment, Offset(start, top.y), Size(end - start, thickness))
+                }
                 drawRoundRect(accent, top, Size(played, thickness), corner)
+                val tick = PlayerDimens.ChapterTick.toPx()
+                ticks.forEach { drawRect(PlayerColors.ChapterTick, Offset(size.width * it - tick / 2, top.y), Size(tick, thickness)) }
                 if (focused) drawCircle(Color.White, radius = size.height / 2, center = Offset(played, size.height / 2))
             }
             Text(
@@ -183,60 +222,12 @@ fun BoxScope.SegmentPills(state: PlayerUiState, focused: Boolean, nextUp: NextUp
     }
 }
 
-/** Two-column audio / subtitle panel on the right, showing each audio track's playback mode. */
-@Composable
-fun BoxScope.TrackMenu(state: PlayerUiState, subtitleOptions: List<TrackOption?>, column: Int, row: Int) {
-    Row(
-        Modifier
-            .align(Alignment.CenterEnd)
-            .fillMaxHeight()
-            .width(PlayerDimens.TrackMenuWidth)
-            .background(PlayerColors.Panel)
-            .padding(start = PlayerDimens.TrackMenuGap, end = PlayerDimens.MarginHorizontal)
-            .padding(vertical = PlayerDimens.MarginVertical),
-        horizontalArrangement = Arrangement.spacedBy(PlayerDimens.TrackMenuGap),
-    ) {
-        TrackColumn(
-            title = "Audio",
-            items = state.audioTracks,
-            selected = state.audioTracks.indexOfFirst { it.index == state.selectedAudio },
-            focused = if (column == 0) row else -1,
-        )
-        TrackColumn(
-            title = "Subtitles",
-            items = subtitleOptions.map { it ?: TrackOption(-1, "Off") },
-            selected = subtitleOptions.indexOfFirst { it?.index == state.selectedSubtitle },
-            focused = if (column == 1) row else -1,
-        )
-    }
-}
-
-@Composable
-private fun RowScope.TrackColumn(
-    title: String,
-    items: List<TrackOption>,
-    selected: Int,
-    focused: Int,
-) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(focused) { if (focused >= 0) listState.animateScrollToItem((focused - 3).coerceAtLeast(0)) }
-    Column(Modifier.weight(1f)) {
-        Text(title, color = Color.White, style = PlayerType.panelTitle, modifier = Modifier.padding(start = PlayerDimens.MenuRowPaddingHorizontal))
-        Spacer(Modifier.height(10.dp))
-        if (items.isEmpty()) {
-            Text("None available", color = EmberfinColors.Muted, style = PlayerType.body, modifier = Modifier.padding(start = PlayerDimens.MenuRowPaddingHorizontal))
-        }
-        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            itemsIndexed(items) { i, option -> MenuRow(option.label, option.tag, selected = i == selected, focused = i == focused) }
-        }
-    }
-}
-
 /** One line of a player menu: a tick when [selected], the label, and an optional small [detail] line under it. */
 @Composable
 fun MenuRow(label: String, detail: String?, selected: Boolean, focused: Boolean, modifier: Modifier = Modifier) {
     Row(
         modifier
+            .semantics(mergeDescendants = true) { this.selected = focused }
             .fillMaxWidth()
             .background(if (focused) Color.White else Color.Transparent, PlayerButtonShape)
             .padding(horizontal = PlayerDimens.MenuRowPaddingHorizontal, vertical = PlayerDimens.MenuRowPaddingVertical),

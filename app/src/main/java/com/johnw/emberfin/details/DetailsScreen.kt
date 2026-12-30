@@ -77,8 +77,10 @@ import com.johnw.emberfin.ui.PosterTile
 import com.johnw.emberfin.ui.Emberfin
 import com.johnw.emberfin.ui.EmberfinIcons
 import com.johnw.emberfin.ui.EmberfinType
+import com.johnw.emberfin.ui.VersionLabels
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PersonKind
 import org.koin.compose.viewmodel.koinViewModel
@@ -216,7 +218,7 @@ fun DetailsScreen(itemId: String, nav: AppNavigator, vm: DetailsViewModel = koin
                     }
                 }
 
-                item(key = "about") { About(state.playTarget ?: title, title) }
+                item(key = "about") { About(state.playable ?: title, title) }
             }
         }
         }
@@ -288,7 +290,7 @@ private fun Header(
     track: (String) -> Modifier,
 ) {
     val api = vm.session.api
-    val target = state.playTarget
+    val target = state.playable
     // Badges come from the thing that plays (the movie, or the episode for a series).
     val badgeSource = target?.takeIf { it.mediaSources != null || it.mediaStreams != null } ?: title
     Column(modifier.fillMaxWidth().height(500.dp).padding(start = Dimens.ScreenPadding, top = 56.dp)) {
@@ -329,14 +331,15 @@ private fun Header(
                 onClick = {
                     target?.let {
                         if (isContainerKind(it.type)) com.johnw.emberfin.shell.openItem(nav, it)
-                        else playItem(it.id.toString(), PlayerArgs.RESUME, state.playQueue)
+                        else nav.play(it.id.toString(), PlayerArgs.RESUME, state.playQueue, mediaSourceId = state.pickedVersion)
                     }
                 },
                 modifier = track("play"),
             )
             if (resume) {
-                ActionButton("Restart", icon = EmberfinIcons.Restart, onClick = { playItem(target!!.id.toString(), 0, state.playQueue) }, modifier = track("restart"))
+                ActionButton("Restart", icon = EmberfinIcons.Restart, onClick = { nav.play(target!!.id.toString(), 0, state.playQueue, mediaSourceId = state.pickedVersion) }, modifier = track("restart"))
             }
+            VersionButton(state.versions, state.pickedVersion, vm::pickVersion, track("version"))
             if (state.canShuffle) {
                 ShuffleButton(vm::shuffleQueue, onPlay = { queue -> nav.play(queue.first(), PlayerArgs.RESUME, queue, shuffle = true) }, track("shuffle"))
             }
@@ -364,9 +367,8 @@ private fun Header(
 private fun ShuffleButton(load: suspend () -> List<String>, onPlay: (List<String>) -> Unit, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
-    // Text only until the hand-drawn icon from the overlay restyle lands: then add `icon = EmberfinIcons.Shuffle` here.
     ActionButton(
-        "Shuffle",
+        "Shuffle", icon = EmberfinIcons.Shuffle,
         onClick = {
             if (!loading) {
                 loading = true
@@ -378,6 +380,23 @@ private fun ShuffleButton(load: suspend () -> List<String>, onPlay: (List<String
         },
         modifier = modifier,
     )
+}
+
+/** Which version Play uses, for a title with several ([versions]); OK opens the list. [picked] null = the first, usual one. */
+@Composable
+private fun VersionButton(versions: List<MediaSourceInfo>, picked: String?, onPick: (String) -> Unit, modifier: Modifier) {
+    if (versions.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    val labels = remember(versions) { VersionLabels.of(versions) }
+    val selected = versions.indexOfFirst { it.id == picked }.coerceAtLeast(0)
+    ActionButton(labels[selected], onClick = { open = true }, modifier = modifier.widthIn(max = 300.dp))
+    if (open) {
+        ChoiceDialog(
+            title = "Version", options = labels, selected = selected,
+            onPick = { i -> open = false; versions[i].id?.let(onPick) },
+            onDismiss = { open = false },
+        )
+    }
 }
 
 /** Mark as watched / unwatched. A series asks first, since the server marks every episode. */

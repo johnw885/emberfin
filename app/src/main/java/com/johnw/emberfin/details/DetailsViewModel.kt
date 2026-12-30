@@ -9,6 +9,7 @@ import com.johnw.emberfin.data.SeriesPlayTarget
 import com.johnw.emberfin.data.Thumbs
 import com.johnw.emberfin.data.UserDataVersion
 import com.johnw.emberfin.data.runCatchingCancellable
+import com.johnw.emberfin.playback.MediaVersions
 import com.johnw.emberfin.shell.isContainerKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -21,9 +22,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 import com.johnw.emberfin.ui.ItemFormat
+import org.jellyfin.sdk.model.UUID
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.serializer.toUUID
+
+/** Version [sourceId] picked for the title [itemId]. */
+data class VersionPick(val itemId: UUID, val sourceId: String)
 
 data class DetailsState(
     /** The movie or series the page is about (for an episode, its series). */
@@ -44,7 +50,20 @@ data class DetailsState(
     /** Playable item IDs for a playlist (used for PlayerRoute.queue). */
     val playQueue: List<String> = emptyList(),
     val error: String? = null,
+    /** The version last picked, for as long as its title is the [playTarget] (see [pickedVersion]). */
+    val versionPick: VersionPick? = null,
 ) {
+    /** The versions of [playTarget] to choose from; empty when there's only one. */
+    val versions: List<MediaSourceInfo> get() = playTarget?.let(MediaVersions::choices).orEmpty()
+
+    /** The media source id Play should ask for; null = the usual version. */
+    val pickedVersion: String? get() = versionPick?.let { pick ->
+        playTarget?.takeIf { it.id == pick.itemId }?.let { MediaVersions.pick(it, pick.sourceId) }
+    }
+
+    /** [playTarget] as the picked version: badges, file details and length are that one's. */
+    val playable: BaseItemDto? get() = playTarget?.let { MediaVersions.asVersion(it, pickedVersion) }
+
     /** Whether Shuffle has something to mix: a series with a regular season, or a list of two or more playable titles. */
     val canShuffle: Boolean get() = when (title?.type) {
         BaseItemKind.SERIES -> seasons.any { it.indexNumber != 0 }
@@ -135,10 +154,11 @@ class DetailsViewModel(
                             similar = similar.await(), trailerId = trailers.await()?.firstOrNull()?.id?.toString(),
                             inMyList = title.userData?.isFavorite == true, thumbs = Thumbs.of(title.userData), error = null,
                             played = ItemFormat.played(title),
-                            playTarget = target ?: it.playTarget,
+                            playTarget = target?.let { t -> withKnownVersions(t, it.playTarget) } ?: it.playTarget,
                         )
                     }
                     if (isSeries && seasons.isNotEmpty()) loadEpisodes(seasonIndex, pickTarget = target == null)
+                    launch { loadVersions() }
                     // For the next reload; the page is up already.
                     if (isSeries && opened.type == BaseItemKind.EPISODE && openedPlayed == null) {
                         seriesNext = seriesTarget(title.id)
@@ -186,11 +206,27 @@ class DetailsViewModel(
         val playQueue = ContainerPlayback.playlistQueue(title.type, children)
         _state.update {
             it.copy(
-                title = title, children = children, playTarget = resolvedTarget, playQueue = playQueue,
+                title = title, children = children, playTarget = resolvedTarget?.let { t -> withKnownVersions(t, it.playTarget) }, playQueue = playQueue,
                 inMyList = title.userData?.isFavorite == true, thumbs = Thumbs.of(title.userData), error = null,
             )
         }
+        loadVersions()
     }
+
+    /**
+     * Lists (Next Up, a collection's items) don't say which versions a title has, so they're looked up
+     * once the page is there. A title with only one changes nothing.
+     */
+    private suspend fun loadVersions() {
+        val target = _state.value.playTarget?.takeIf { it.mediaSources == null && !isContainerKind(it.type) } ?: return
+        val full = runCatchingCancellable { library.item(session, target.id) }.getOrNull() ?: return
+        if (MediaVersions.choices(full).isEmpty()) return
+        _state.update { if (it.playTarget?.id == full.id) it.copy(playTarget = full) else it }
+    }
+
+    /** Play and Resume use this version (an id from [DetailsState.versions]) of the current target. */
+    fun pickVersion(sourceId: String) =
+        _state.update { it.copy(versionPick = it.playTarget?.let { target -> VersionPick(target.id, sourceId) }) }
 
     /** What Shuffle plays, in order: a series' episodes, or a collection's or playlist's titles. Empty when they can't load. */
     suspend fun shuffleQueue(): List<String> {
@@ -232,6 +268,7 @@ class DetailsViewModel(
                 if (s.seasonIndex != index) s
                 else s.copy(episodes = eps, playTarget = if (pickTarget && s.playTarget == null) eps.firstOrNull() else s.playTarget)
             }
+            if (pickTarget) loadVersions()
         }
     }
 
@@ -269,6 +306,10 @@ class DetailsViewModel(
         }
     }
 }
+
+/** [target] with the versions already looked up for [before], when it's the same title: a reload mustn't drop the button. */
+internal fun withKnownVersions(target: BaseItemDto, before: BaseItemDto?): BaseItemDto =
+    if (target.mediaSources == null && before?.id == target.id) target.copy(mediaSources = before.mediaSources) else target
 
 /** The same episode at the same point: nothing was watched in between. */
 internal fun sameProgress(a: BaseItemDto?, b: BaseItemDto?): Boolean =

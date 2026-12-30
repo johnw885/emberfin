@@ -48,7 +48,7 @@ fun BoxScope.EpisodesPanelView(panel: EpisodesPanel, row: EpisodesRow, episode: 
             .align(Alignment.BottomStart)
             .fillMaxWidth()
             .panelScrim()
-            .padding(top = 72.dp, bottom = PlayerDimens.MarginVertical),
+            .padding(top = PlayerDimens.PanelFade, bottom = PlayerDimens.MarginVertical),
     ) {
         Text("Episodes", color = Color.White, style = PlayerType.panelTitle, modifier = Modifier.padding(start = PlayerDimens.MarginHorizontal))
         Spacer(Modifier.height(10.dp))
@@ -99,8 +99,8 @@ private fun EpisodeCardView(e: EpisodeCard, focused: Boolean) {
     Column(Modifier.width(PlayerDimens.CardWidth)) {
         Thumb(e.art, focused, width = PlayerDimens.CardWidth) {
             e.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomStart).fillMaxWidth()) }
-            if (e.current) Badge("Now playing", Modifier.align(Alignment.TopStart))
-            else if (e.played) Badge("Watched", Modifier.align(Alignment.TopStart))
+            if (e.current) PanelBadge("Now playing", Modifier.align(Alignment.TopStart))
+            else if (e.played) PanelBadge("Watched", Modifier.align(Alignment.TopStart))
         }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -116,7 +116,14 @@ private fun EpisodeCardView(e: EpisodeCard, focused: Boolean) {
 
 /** A 16:9 still with the player's own focus look (white border, slight zoom). */
 @Composable
-private fun Thumb(art: Art?, focused: Boolean, width: Dp, content: @Composable BoxScope.() -> Unit = {}) {
+private fun Thumb(art: Art?, focused: Boolean, width: Dp, content: @Composable BoxScope.() -> Unit = {}) = ThumbFrame(focused, width) {
+    RemoteImage(art, contentDescription = null, modifier = Modifier.fillMaxSize())
+    content()
+}
+
+/** The box and focus look of a card's 16:9 picture. */
+@Composable
+internal fun ThumbFrame(focused: Boolean, width: Dp, content: @Composable BoxScope.() -> Unit) {
     val shape = PlayerButtonShape
     Box(
         Modifier
@@ -126,14 +133,12 @@ private fun Thumb(art: Art?, focused: Boolean, width: Dp, content: @Composable B
             .clip(shape)
             .background(Color(0xFF1B1D22))
             .border(if (focused) PlayerDimens.CardFocusBorder else 0.dp, if (focused) Color.White else Color.Transparent, shape),
-    ) {
-        RemoteImage(art, contentDescription = null, modifier = Modifier.fillMaxSize())
-        content()
-    }
+        content = content,
+    )
 }
 
 @Composable
-private fun Badge(text: String, modifier: Modifier = Modifier) {
+internal fun PanelBadge(text: String, modifier: Modifier = Modifier) {
     Box(modifier.padding(4.dp).background(Color(0xCC000000), PlayerButtonShape).padding(horizontal = 5.dp, vertical = 1.dp)) {
         Text(text, color = Color.White, style = PlayerType.small)
     }
