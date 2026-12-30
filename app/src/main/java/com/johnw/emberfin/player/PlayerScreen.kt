@@ -190,6 +190,9 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         vm.userSeeking = false
     }
 
+    // Paused from elsewhere (a phone, the remote's pause key), the controls show too, so the D-pad must be on them.
+    LaunchedEffect(playing) { if (!playing) overlay = true }
+
     // Auto-hide the overlay while playing.
     LaunchedEffect(lastInput, overlay, playing, menuOpen, scrubTarget, episodes == null) {
         if (overlay && playing && !menuOpen && scrubTarget == null && episodes == null) {
@@ -559,8 +562,8 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
         val covered = panel != null || post != null || prompt != null || menu == PlayerMenu.CHAPTERS
         val overlayVisible = (overlay || !playing) && !state.loading && state.error == null && !covered
         if (overlayVisible) PlayerScrims()
-        // Subtitles would draw through the panels, so they pause while one is up.
-        if (!covered) {
+        // Subtitles would draw through the panels, so they pause while one is up. The thumbnail covers them while scrubbing.
+        if (!covered && scrubTarget == null) {
             SubtitleLayer(
                 cues = cues,
                 videoAspect = aspect,
@@ -577,7 +580,8 @@ private fun PlayerContent(vm: PlayerViewModel, onExit: () -> Unit, onOpen: (Stri
                 player = player,
                 state = state,
                 durationMs = duration,
-                playing = playing,
+                // "Buffering" takes the paused mark's place.
+                playing = playing || buffering,
                 scrubTarget = scrubTarget,
                 focus = focus,
                 spoilerFree = spoilerFree,

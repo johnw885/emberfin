@@ -457,7 +457,7 @@ class PlayerViewModel(private val app: EmberfinApp, private val args: PlayerArgs
         subtitleBurnedIn = plan.burnedSubtitleIndex != null,
         methodLabel = when (plan.tier) {
             PlaybackTier.DIRECT_PLAY -> "Direct play"
-            PlaybackTier.DIRECT_STREAM -> "Direct stream"
+            PlaybackTier.DIRECT_STREAM -> if (plan.convertsVideo) "Transcode" else "Direct stream"
             PlaybackTier.TRANSCODE -> "Transcode"
         },
     )

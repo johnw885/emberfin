@@ -51,6 +51,15 @@ data class StreamPlan(
     val hlsContainer: String? = null,
 ) {
     val isTranscoding: Boolean get() = playMethod == PlayMethod.TRANSCODE
+
+    /** The server makes a new picture (lower quality, another codec, burned-in subtitles) instead of copying the file's. */
+    val convertsVideo: Boolean
+        get() = isTranscoding && (
+            burnedSubtitleIndex != null ||
+                StreamInfoText.queryParam(url, "TranscodeReasons").orEmpty().split(',').any {
+                    it.contains("Video") || it == "ContainerBitrateExceedsLimit" || it == "RefFramesNotSupported"
+                }
+            )
 }
 
 data class PlaybackRequest(
