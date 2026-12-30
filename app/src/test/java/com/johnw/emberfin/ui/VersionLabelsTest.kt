@@ -52,6 +52,13 @@ class VersionLabelsTest {
         assertEquals(listOf("Theatrical", "Version"), VersionLabels.of(listOf(source("a", name = "Theatrical"), source("b"))))
     }
 
+    @Test fun `a cut with only another size gets its name too`() {
+        val labels = VersionLabels.of(
+            listOf(source("a", 1920, 1080, size = 20 * gb, name = "Theatrical"), source("b", 1920, 1080, size = 22 * gb, name = "Director's Cut"), source("c", 3840, 2160, size = 60 * gb, name = "UHD")),
+        )
+        assertEquals(listOf("1080p · 20 GB · Theatrical", "1080p · 22 GB · Director's Cut", "4K · 60 GB"), labels)
+    }
+
     @Test fun `resolutions go by width or height`() {
         assertEquals("4K", VersionLabels.resolution(2880, 2160))
         assertEquals("1080p", VersionLabels.resolution(1440, 1080))

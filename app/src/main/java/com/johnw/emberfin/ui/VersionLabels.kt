@@ -10,17 +10,19 @@ object VersionLabels {
     private const val SEPARATOR = " · "
 
     /**
-     * One label per source: "4K · Dolby Vision · 58 GB". Versions that would read the same also get
-     * their name, and a number if that's the same too.
+     * One label per source: "4K · Dolby Vision · 58 GB". Versions with the same kind of picture also get
+     * their name (a size alone doesn't tell which one is the director's cut), and a number if they
+     * still read the same.
      */
     fun of(sources: List<MediaSourceInfo>): List<String> {
-        val short = sources.map(::short)
+        val picture = sources.map(::picture)
         val named = sources.mapIndexed { i, source ->
             val name = source.name?.trim().orEmpty()
+            val short = (picture[i] + listOfNotNull(source.size?.let(::size))).joinToString(SEPARATOR)
             when {
-                short[i].isEmpty() -> name.ifEmpty { "Version" }
-                name.isEmpty() || short.count { it == short[i] } == 1 -> short[i]
-                else -> short[i] + SEPARATOR + name
+                short.isEmpty() -> name.ifEmpty { "Version" }
+                name.isEmpty() || picture.count { it == picture[i] } == 1 -> short
+                else -> short + SEPARATOR + name
             }
         }
         return named.mapIndexed { i, label ->
@@ -28,13 +30,13 @@ object VersionLabels {
         }
     }
 
-    private fun short(source: MediaSourceInfo): String {
+    /** Resolution and HDR type, as far as they're known. */
+    private fun picture(source: MediaSourceInfo): List<String> {
         val video = source.mediaStreams?.firstOrNull { it.type == MediaStreamType.VIDEO }
         return listOfNotNull(
             resolution(video?.width ?: 0, video?.height ?: 0),
             ItemFormat.videoRange(video),
-            source.size?.let(::size),
-        ).joinToString(SEPARATOR)
+        )
     }
 
     /** By width or height, whichever says more: films are often cropped to one of them. */
