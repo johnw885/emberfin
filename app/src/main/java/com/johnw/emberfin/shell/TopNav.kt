@@ -33,9 +33,15 @@ import com.johnw.emberfin.ui.Wordmark
 /** The top-level tabs. Search and Settings open their own screens. */
 enum class Tab(val label: String) { Home("Home"), Shows("Shows"), Movies("Movies"), MyList("My List"), HomeVideos("Home Videos"), MusicVideos("Music Videos"), Folders("Folders") }
 
+/** Stays dark to the bottom of the tabs and icons, so their grey reads over white artwork too (4.5:1), then fades out. */
+private val TopBarShade = Brush.verticalGradient(
+    0f to Color.Black.copy(alpha = 0.82f), 0.68f to Color.Black.copy(alpha = 0.78f),
+    0.84f to Color.Black.copy(alpha = 0.4f), 1f to Color.Transparent,
+)
+
 /**
  * Netflix-style top bar: wordmark, tabs, then search, profile avatar and settings on the right.
- * It sits over the backdrop with a light top scrim; focus returns to the current tab when entering.
+ * It sits over the backdrop with a top scrim; focus returns to the current tab when entering.
  */
 @Composable
 fun TopNav(
@@ -55,7 +61,7 @@ fun TopNav(
     Row(
         modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.75f), 0.6f to Color.Black.copy(alpha = 0.35f), 1f to Color.Transparent))
+            .background(TopBarShade)
             .padding(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding, top = 28.dp, bottom = 18.dp)
             // With nothing to go back to, the open tab: otherwise the first one gets the focus, whichever is open.
             .focusRestorer(currentTabRequester ?: FocusRequester.Default),
