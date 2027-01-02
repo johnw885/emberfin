@@ -195,7 +195,7 @@ fun LicensesScreen(nav: AppNavigator) {
                 SettingRow(
                     label = e.name + (e.version?.let { "  $it" } ?: ""),
                     value = e.licenses,
-                    onClick = { open = e },
+                    opens = true, onClick = { open = e },
                     modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
                 )
             }

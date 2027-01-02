@@ -1,6 +1,6 @@
 package com.johnw.emberfin.settings
 
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -38,21 +38,22 @@ object AboutFormat {
  * screenshot), the app's version and build, "Clear image cache", Diagnostics and the licences. [ask] opens a
  * choice dialog: title, options, selected index, then what to do with the pick.
  */
-fun LazyListScope.aboutSection(
+@Composable
+internal fun AboutSection(
     vm: SettingsViewModel,
     server: ServerLine,
     nav: AppNavigator,
     openedRow: MutableState<String?>,
     ask: (String, List<String>, Int, (Int) -> Unit) -> Unit,
 ) {
-    item { SettingRow("Server: ${server.name}", value = AboutFormat.server(server.version), onClick = {}) }
-    item {
+    SettingsCard {
+        SettingRow("Server: ${server.name}", value = AboutFormat.server(server.version), onClick = {})
         SettingRow(
             "Emberfin ${vm.appVersion}", value = vm.appBuild,
             hint = "A client for Jellyfin, not affiliated with the Jellyfin project", onClick = {},
         )
     }
-    item {
+    SettingsCard {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val loader = remember(context) { SingletonImageLoader.get(context) }
@@ -70,9 +71,9 @@ fun LazyListScope.aboutSection(
                 }
             }
         }
+        ScreenRow("Diagnostics", openedRow, nav::diagnostics, hint = "Device details and recent playback errors for a bug report")
+        ScreenRow("Open-source licences", openedRow, nav::licenses)
     }
-    item { ScreenRow("Diagnostics", openedRow, nav::diagnostics, hint = "Device details and recent playback errors for a bug report") }
-    item { ScreenRow("Open-source licences", openedRow, nav::licenses) }
 }
 
 private fun ImageLoader.cachedBytes(): Long = (memoryCache?.size ?: 0L) + (diskCache?.size ?: 0L)

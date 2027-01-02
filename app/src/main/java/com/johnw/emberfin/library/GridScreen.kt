@@ -152,9 +152,14 @@ fun FolderScreen(
     }
 }
 
+/** Under the nav bar, and low enough for two whole poster rows with their titles above the TV-safe edge. */
+internal val GridTop = 76.dp
+internal val GridContentTop = 10.dp
+internal val PosterRowGap = 16.dp
+
 /** [top]: room above the title (the tabs leave space for the nav bar). */
 @Composable
-fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseItemDto) -> Unit, top: Dp = 86.dp) {
+fun GridScreen(vm: GridViewModel, onOpen: (BaseItemDto) -> Unit, onPlay: (BaseItemDto) -> Unit, top: Dp = GridTop) {
     val state by vm.state.collectAsStateWithLifecycle()
     val spoilers = LocalSpoilerGuard.current
     GridContent(
@@ -176,7 +181,7 @@ internal fun GridContent(
     inMyList: (BaseItemDto) -> Boolean,
     onOpen: (BaseItemDto) -> Unit,
     onPlay: (BaseItemDto) -> Unit,
-    top: Dp = 86.dp,
+    top: Dp = GridTop,
 ) {
     val landscape = kind == GridKind.HomeVideos || kind == GridKind.MusicVideos
     val restore = remember { FocusRequester() }
@@ -196,7 +201,7 @@ internal fun GridContent(
         runCatching { restore.requestFocus() }
     }
     Column(Modifier.fillMaxSize().padding(top = top)) {
-        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = EmberfinType.headline, color = Emberfin.colors.onBackground, modifier = Modifier.padding(horizontal = Dimens.ScreenPadding))
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = EmberfinType.title, color = Emberfin.colors.onBackground, modifier = Modifier.padding(horizontal = Dimens.ScreenPadding))
         when {
             state.error != null -> Message(state.error!!)
             !state.loading && state.items.isEmpty() -> Message(
@@ -211,9 +216,9 @@ internal fun GridContent(
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(if (landscape) 4 else 7),
-            contentPadding = PaddingValues(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding, top = 14.dp, bottom = 60.dp),
+            contentPadding = PaddingValues(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding, top = GridContentTop, bottom = 60.dp),
             horizontalArrangement = Arrangement.spacedBy(Dimens.TileGap),
-            verticalArrangement = Arrangement.spacedBy(if (landscape) 14.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (landscape) 14.dp else PosterRowGap),
             modifier = Modifier.fillMaxSize().onFocusChanged { gridFocus.update(it.hasFocus) }.stopHorizontalExit(),
         ) {
             itemsIndexed(state.items, key = { _, it -> it.id.toString() }) { i, item ->

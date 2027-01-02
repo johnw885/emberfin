@@ -40,7 +40,7 @@ import org.jellyfin.sdk.model.api.BaseItemDto
  * profile is active. Finished titles and other profiles' titles are removed. A tile opens
  * `emberfin://play/<id>`, which resumes it.
  *
- * Off by default (Settings → This TV): Google TV shows Watch Next programs only from partner apps,
+ * Off by default (Settings → Home & browsing): Google TV shows Watch Next programs only from partner apps,
  * so a sideloaded build publishes for nothing. While off nothing is published or fetched, and
  * switching it off (or starting with it off) removes the programs already there.
  */

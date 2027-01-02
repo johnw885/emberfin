@@ -13,7 +13,7 @@ import com.johnw.emberfin.ui.EmberfinType
 object PlayerDimens {
     // 5 % of the screen on each side, so nothing falls off a TV that overscans.
     val MarginHorizontal = Dimens.ScreenPadding
-    val MarginVertical = 27.dp
+    val MarginVertical = Dimens.ScreenPaddingVertical
 
     // Overlay buttons: icon and label, no box until focused.
     val ButtonHeight = 30.dp

@@ -49,7 +49,7 @@ class HomeRowsViewModel(private val store: SettingsStore, session: ActiveSession
     }
 }
 
-/** Settings → Home rows: which rows this profile's Home shows, and in what order. */
+/** Settings → Home & browsing → Home rows: which rows this profile's Home shows, and in what order. */
 @Composable
 fun HomeRowsScreen(nav: AppNavigator, vm: HomeRowsViewModel = koinViewModel()) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
@@ -98,7 +98,7 @@ internal fun HomeRowsContent(prefs: HomeRowPrefs, onChange: ((HomeRowPrefs) -> H
                 SettingRow(
                     group.title, value = if (prefs.shows(group)) "Shown" else "Hidden",
                     hint = "Christmas Movies from mid-November, Halloween Movies in October".takeIf { group == HomeRowGroup.Seasonal },
-                    onClick = { menuFor = group }, modifier = Modifier.focusRequester(requester),
+                    opens = true, onClick = { menuFor = group }, modifier = Modifier.focusRequester(requester),
                 )
                 // On entry, and again each time the row lands somewhere else.
                 LaunchedEffect(index) {

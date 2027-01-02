@@ -58,6 +58,24 @@ object EmberfinIcons {
 
     val Back = icon("back") { stroke { moveTo(15f, 4.5f); lineTo(7.5f, 12f); lineTo(15f, 19.5f) } }
 
+    val Forward = icon("forward") { stroke { moveTo(9f, 4.5f); lineTo(16.5f, 12f); lineTo(9f, 19.5f) } }
+
+    val Person = icon("person") {
+        stroke(2.2f) { moveTo(12f, 3.5f); arcTo(4f, 4f, 0f, true, true, 11.99f, 3.5f) }
+        stroke(2.2f) { moveTo(4f, 20.5f); curveTo(4f, 16.5f, 7.5f, 14.5f, 12f, 14.5f); curveTo(16.5f, 14.5f, 20f, 16.5f, 20f, 20.5f) }
+    }
+
+    /** A TV on its foot. */
+    val Screen = icon("screen") {
+        stroke(2.2f) { moveTo(3f, 4.5f); lineTo(21f, 4.5f); lineTo(21f, 16.5f); lineTo(3f, 16.5f); close() }
+        stroke(2.2f) { moveTo(8f, 20.5f); lineTo(16f, 20.5f) }
+    }
+
+    val Home = icon("home") {
+        stroke(2.2f) { moveTo(3f, 11.5f); lineTo(12f, 4f); lineTo(21f, 11.5f) }
+        stroke(2.2f) { moveTo(5.5f, 10f); lineTo(5.5f, 20f); lineTo(18.5f, 20f); lineTo(18.5f, 10f) }
+    }
+
     val Mic = icon("mic") {
         stroke(2.2f) { moveTo(9f, 6f); arcTo(3f, 3f, 0f, false, true, 15f, 6f); lineTo(15f, 11f); arcTo(3f, 3f, 0f, false, true, 9f, 11f); close() }
         stroke(2f) { moveTo(5.5f, 10.5f); arcTo(6.5f, 6.5f, 0f, false, false, 18.5f, 10.5f); moveTo(12f, 17f); lineTo(12f, 20.5f) }
