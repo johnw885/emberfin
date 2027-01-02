@@ -56,7 +56,7 @@ fun TopNav(
         modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.75f), 0.6f to Color.Black.copy(alpha = 0.35f), 1f to Color.Transparent))
-            .padding(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding - 8.dp, top = 28.dp, bottom = 18.dp)
+            .padding(start = Dimens.ScreenPadding, end = Dimens.ScreenPadding, top = 28.dp, bottom = 18.dp)
             // With nothing to go back to, the open tab: otherwise the first one gets the focus, whichever is open.
             .focusRestorer(currentTabRequester ?: FocusRequester.Default),
         verticalAlignment = Alignment.CenterVertically,

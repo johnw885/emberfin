@@ -142,8 +142,8 @@ class BrowseFocus {
 val LocalAutoFocus = staticCompositionLocalOf<() -> Boolean> { { true } }
 
 
-/** Height of the top area (nav + hero). The rows live below it. */
-val HeroHeight = 330.dp
+/** Height of the top area (nav + hero). The rows live below it: a focused poster just fits above the TV-safe edge. */
+val HeroHeight = 298.dp
 
 /** Callbacks shared by every browse screen. */
 @Immutable
@@ -267,7 +267,7 @@ fun BrowseLayout(
         HeroBackdrop(api, heroState, focus, billboard, details, trailerUrl, hasHeroFocus = hasHeroFocus)
         HeroScrims()
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().height(HeroHeight).padding(start = Dimens.ScreenPadding, top = 76.dp).onFocusChanged { hasHeroFocus.value = it.hasFocus }) {
+            Box(Modifier.fillMaxWidth().height(HeroHeight).padding(start = Dimens.ScreenPadding, top = 76.dp, bottom = 8.dp).onFocusChanged { hasHeroFocus.value = it.hasFocus }) {
                 HeroArea(
                     api, heroState, focus, billboard, details, inMyList, actions, playRequester, emptyText,
                     onButtonFocused = {
@@ -437,7 +437,9 @@ private fun ContentRow(
     onFocus: (BaseItemDto) -> Unit,
     onClick: (BaseItemDto) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().entrance(row.key, entered, entranceIndex)) {
+    // A titled row fills the room under the hero, so the next row's title doesn't show half cut off.
+    val minHeight = if (row.title != null) Dimens.ScreenHeight - HeroHeight else 0.dp
+    Column(Modifier.fillMaxWidth().heightIn(min = minHeight).entrance(row.key, entered, entranceIndex)) {
         if (row.title != null) {
             Text(
                 row.title, style = EmberfinType.rowTitle, color = Emberfin.colors.onBackground,
@@ -531,7 +533,7 @@ fun HeroInfo(
     actions: BrowseActions,
     onButtonFocused: () -> Unit = {},
     overviewLines: Int = 3,
-    logoHeight: Dp = 88.dp,
+    logoHeight: Dp = 72.dp,
 ) {
     Column(Modifier.widthIn(max = 460.dp)) {
         TitleArt(api, item, logoHeight)
@@ -546,7 +548,11 @@ fun HeroInfo(
         }
         LocalSpoilerGuard.current.overview(item)?.let {
             Spacer(Modifier.height(6.dp))
-            Text(it, style = EmberfinType.body, color = Emberfin.colors.onBackground.copy(alpha = 0.85f), maxLines = overviewLines, overflow = TextOverflow.Ellipsis)
+            // Measured last: when the rest needs more room it loses a line, instead of pushing the buttons into the rows.
+            Text(
+                it, style = EmberfinType.body, color = Emberfin.colors.onBackground.copy(alpha = 0.85f),
+                maxLines = overviewLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+            )
         }
         if (showButtons) {
             Spacer(Modifier.height(14.dp))

@@ -144,7 +144,7 @@ class PreviewPlayer(private val context: Context) {
  * The billboard's muted trailer. Starts [PreviewPlayer.DELAY_MS] after the billboard settles
  * ([active]: it has focus and the screen is in front), stops as soon as focus leaves, and plays
  * once. [onVideo] says when frames are showing, so the caller can fade its backdrop out (the
- * video sits under it). Without a trailer, or with Settings → Billboard trailers off, nothing
+ * video sits under it). Without a trailer, or with Settings → Home & browsing → trailers off, nothing
  * happens and the Ken Burns backdrop stays.
  */
 @Composable

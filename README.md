@@ -17,7 +17,7 @@ build it yourself and sideload it.
 - **Sign in** with Quick Connect or username and password; several profiles per TV ("Who's watching?").
 - **Home**: a billboard with slow backdrop motion, Continue Watching, Next Up, Recently Added per
   library, genre rows and My List. Rows show from a local cache first, then refresh. Each profile can
-  hide rows and change their order (Settings → Home rows).
+  hide rows and change their order (Settings → Home & browsing → Home rows).
 - **Spoiler-free mode** (per profile, off by default): the picture and synopsis of an episode stay
   hidden until it's started or watched.
 - **Shows and Movies** tabs with genre rows and an "All" grid (sort, unwatched and genre filters),
@@ -142,4 +142,4 @@ Signed release APKs are attached to [GitHub Releases](https://github.com/johnw88
 Apache-2.0 for Emberfin's own code; the bundled FFmpeg audio decoder
 (`playback/ffmpeg-decoder`, `libffmpegJNI.so`) is licensed under the LGPL-2.1-or-later. See
 [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party licences are listed in the app under
-Settings → Open-source licences.
+Settings → About → Open-source licences.

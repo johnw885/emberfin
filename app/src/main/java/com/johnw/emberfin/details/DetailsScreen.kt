@@ -310,8 +310,8 @@ private fun Header(
     val target = state.playable
     // Badges come from the thing that plays (the movie, or the episode for a series).
     val badgeSource = target?.takeIf { it.mediaSources != null || it.mediaStreams != null } ?: title
-    Column(modifier.fillMaxWidth().height(500.dp).padding(start = Dimens.ScreenPadding, top = 56.dp)) {
-        TitleArt(api, title, height = 104.dp)
+    Column(modifier.fillMaxWidth().height(DetailsHeaderHeight).padding(start = Dimens.ScreenPadding, top = 48.dp)) {
+        TitleArt(api, title, height = 96.dp)
         Spacer(Modifier.height(14.dp))
         MetaLine(
             ItemFormat.metaParts(title), ItemFormat.badges(badgeSource),
@@ -324,7 +324,7 @@ private fun Header(
         Spacer(Modifier.height(10.dp))
         Text(
             LocalSpoilerGuard.current.overview(title).orEmpty(), style = EmberfinType.body, color = Emberfin.colors.onBackground.copy(alpha = 0.88f),
-            maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 500.dp),
+            maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 500.dp).weight(1f, fill = false),
         )
         if (target != null && title.type == BaseItemKind.SERIES) {
             Spacer(Modifier.height(10.dp))
@@ -494,9 +494,14 @@ private fun RateButton(thumbs: Thumbs, onRate: (Thumbs) -> Unit, modifier: Modif
     }
 }
 
+/** The header leaves room for the next section's heading above the TV-safe edge. */
+internal val DetailsHeaderHeight = 462.dp
+/** A focused section snaps to the top of the screen, so its heading needs the TV-safe margin itself. */
+internal val SectionTop = Dimens.ScreenPaddingVertical + 1.dp
+
 @Composable
 private fun Section(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Column(modifier.fillMaxWidth().padding(top = 8.dp)) {
+    Column(modifier.fillMaxWidth().padding(top = SectionTop)) {
         Text(title, style = EmberfinType.rowTitle, color = Emberfin.colors.onBackground, modifier = Modifier.padding(start = Dimens.ScreenPadding, bottom = 2.dp))
         content()
     }

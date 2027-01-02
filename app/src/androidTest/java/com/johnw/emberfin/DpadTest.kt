@@ -34,6 +34,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -90,6 +92,11 @@ import com.johnw.emberfin.player.onTrackMenuKey
 import com.johnw.emberfin.profiles.PinPad
 import com.johnw.emberfin.profiles.TvTextField
 import com.johnw.emberfin.settings.ScreenRow
+import com.johnw.emberfin.settings.SettingRow
+import com.johnw.emberfin.settings.SettingsCard
+import com.johnw.emberfin.settings.SettingsCategory
+import com.johnw.emberfin.settings.SettingsPanes
+import com.johnw.emberfin.settings.SwitchRow
 import com.johnw.emberfin.shell.Tab
 import com.johnw.emberfin.shell.TopNav
 import com.johnw.emberfin.ui.ActionButton
@@ -101,6 +108,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import com.johnw.emberfin.ui.EmberfinTheme
 import com.johnw.emberfin.ui.PosterTile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -504,7 +512,7 @@ class DpadTest {
         node("Main").assertIsSelected()
     }
 
-    /** Settings → Home rows: OK opens a row's menu, and a moved row keeps the focus wherever it lands. */
+    /** Settings → Home & browsing → Home rows: OK opens a row's menu, and a moved row keeps the focus wherever it lands. */
     @Test fun backFromAScreenTheFocusReturnsToItsSettingsRow() {
         var elsewhere by mutableStateOf(false)
         show {
@@ -536,6 +544,90 @@ class DpadTest {
         node("Row 30").assertIsFocused()
         press(Key.DirectionUp)
         node("Row 29").assertIsFocused()
+    }
+
+    private fun back() {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        rule.waitForIdle()
+    }
+
+    /** Categories on the left open as the focus passes; Right or OK goes in, Left or Back comes out. */
+    @Test fun settingsPanesMoveBetweenCategoriesAndRows() {
+        // The pane repeats its category's title, so look for what can be clicked.
+        fun row(text: String) = rule.onNode(hasText(text) and hasClickAction())
+        var left = false
+        var elsewhere by mutableStateOf(false)
+        var on by mutableStateOf(false)
+        show {
+            val screens = rememberSaveableStateHolder()
+            if (elsewhere) {
+                Box(Modifier.testTag("other").focusable())
+            } else {
+                screens.SaveableStateProvider("settings") {
+                    var category by rememberSaveable { mutableStateOf(SettingsCategory.Profile) }
+                    val opened = rememberSaveable { mutableStateOf<String?>(null) }
+                    val returning = remember { opened.value != null }
+                    SettingsPanes(category, { category = it }, onBack = { left = true }, scopeLine = { null }, returning = returning) { open ->
+                        SettingsCard {
+                            SwitchRow("${open.name} switch", on) { on = !on }
+                            repeat(14) { SettingRow("${open.name} $it", value = null) {} }
+                            ScreenRow("${open.name} screen", opened, { elsewhere = true })
+                        }
+                    }
+                }
+            }
+        }
+        row("Profile").assertIsFocused()
+        press(Key.DirectionUp)
+        row("Profile").assertIsFocused()
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        row("Playback").assertIsFocused()
+        press(Key.DirectionRight)
+        row("Playback switch").assertIsFocused().assertIsOff()
+        press(Key.DirectionCenter)
+        row("Playback switch").assertIsOn()
+        press(Key.DirectionUp)
+        row("Playback switch").assertIsFocused()
+        repeat(3) { press(Key.DirectionDown) }
+        row("Playback 2").assertIsFocused()
+        press(Key.DirectionLeft)
+        row("Playback").assertIsFocused()
+        // Another category starts at its first row; this one remembers where it was.
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        row("Subtitles switch").assertIsFocused()
+        back()
+        row("Subtitles").assertIsFocused()
+        press(Key.DirectionUp)
+        press(Key.DirectionRight)
+        row("Playback 2").assertIsFocused()
+        // The last row, where Down stays put, opens a screen and gets the focus back.
+        repeat(20) { press(Key.DirectionDown) }
+        row("Playback screen").assertIsFocused().assertIsDisplayed()
+        press(Key.DirectionCenter)
+        rule.onNodeWithTag("other").assertExists()
+        rule.runOnIdle { elsewhere = false }
+        rule.waitForIdle()
+        row("Playback screen").assertIsFocused()
+        back()
+        row("Playback").assertIsFocused()
+        assertEquals(false, left)
+        back()
+        assertEquals(true, left)
+    }
+
+    /** My List: the second row's titles stay above the 5 % a TV may cut off. */
+    @Test fun twoGridRowsFitTheTvSafeArea() {
+        val items = List(14) { BaseItemDto(id = UUID(0, it + 1L), type = BaseItemKind.MOVIE, name = "Film $it") }
+        show {
+            GridContent(
+                kind = GridKind.MyList, title = "My List", state = SimpleGridState(items, loading = false),
+                lastFocused = 0, onFocused = {}, art = { _, _ -> null }, inMyList = { true }, onOpen = {}, onPlay = {},
+            )
+        }
+        val caption = rule.onAllNodesWithText("Film 13", useUnmergedTree = true).fetchSemanticsNodes().maxOf { it.boundsInRoot.bottom }
+        assertTrue("$caption", caption / rule.density.density <= 513f)
     }
 
     @Test fun homeRowsMoveHideAndResetWithTheDpad() {

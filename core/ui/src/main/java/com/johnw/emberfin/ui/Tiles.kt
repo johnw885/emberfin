@@ -43,7 +43,14 @@ import androidx.tv.material3.Text
 
 /** Layout constants shared by every browse screen (960×540 dp canvas). */
 object Dimens {
+    /** The canvas is always this high on a TV. */
+    val ScreenHeight = 540.dp
+    /**
+     * TVs can cut 5 % off every edge: [ScreenPadding] at the sides, [ScreenPaddingVertical] at the top
+     * and bottom. What has focus, its title and anything readable at rest stay inside.
+     */
     val ScreenPadding = 48.dp
+    val ScreenPaddingVertical = 27.dp
     val RowGap = 12.dp
     val TileGap = 12.dp
     val LandscapeTile = 204.dp
